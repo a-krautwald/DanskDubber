@@ -1,4 +1,5 @@
 import type { Mode, Moves, Pass } from './automation.ts';
+import { CHANNELS } from './params.ts';
 import { Engine, type Samples } from './engine.ts';
 
 // Minimal typings for the audio thread's global scope.
@@ -16,7 +17,9 @@ export type ToEngine =
   | { t: 'rec'; on: boolean; mode: Mode; armed: Uint8Array }
   | { t: 'section'; from: number; to: number; loop: boolean; punch: boolean }
   | { t: 'lanes'; lanes: [number, Moves][] }
-  | { t: 'panic' };
+  | { t: 'panic' }
+  | { t: 'lend' };
+export interface Lent { lent: number; stem: { L: Samples; R: Samples | null; scale: number } | null }
 
 export interface Report {
   meters: number[]; pos: number; length: number; ended: boolean; load?: number;
@@ -46,6 +49,7 @@ class DeskProcessor extends AudioWorkletProcessor {
         case 'rec': e.auto.setRecording(m.on, m.mode, m.armed, e.pos); break;
         case 'section': e.setSection(m.from, m.to, m.loop, m.punch); break;
         case 'lanes': for (const [i, l] of m.lanes) e.setLane(i, l); break;
+        case 'lend': for (let c = 0; c < CHANNELS; c++) this.port.postMessage({ lent: c, stem: e.getStem(c) } satisfies Lent); break;
         case 'panic': e.panic(); break;
       }
     };

@@ -1,60 +1,123 @@
-import { el } from './controls.ts';
+import { button, el } from './controls.ts';
 
 export interface Section { from: number; to: number }
 export interface View {
   length: number; pos: number; rate: number; bpm: number; barOne: number;
-  section: Section | null; recording: boolean; loop: boolean; punch: boolean;
+  /** The stretch of song on screen. */
+  start: number; end: number;
+  section: Section | null; recording: boolean; playing: boolean; loop: boolean; punch: boolean;
   /** Times of all recorded moves. */
   marks: number[];
 }
+export const beatLength = (v: View) => 60 / v.bpm * v.rate;
+/** Bar and beat at a position, counting from 1. Before bar 1 the bars run 0, -1 and so on. */
+export function barBeat(v: View, pos: number): [number, number] {
+  const n = Math.floor((pos - v.barOne) / beatLength(v) + 1e-6);
+  return [Math.floor(n / 4) + 1, ((n % 4) + 4) % 4 + 1];
+}
+const FONT = "'Barlow Condensed', sans-serif", OVER = 16;
 
-/** Bars, playhead and section. Click to jump, drag to select whole bars, Shift-drag for a free selection. */
-export function timeline(view: View, seek: (s: number) => void, select: (s: Section | null) => void) {
-  const node = el('div', 'time'), c = el('canvas'), g = c.getContext('2d')!;
-  node.append(c);
-  node.tabIndex = 0; node.setAttribute('role', 'slider'); node.setAttribute('aria-label', 'Position in the song');
-  const bar = () => 240 / view.bpm * view.rate;
-  const snap = (s: number, f: (x: number) => number) => Math.min(view.length, Math.max(0, Math.round(view.barOne + f((s - view.barOne) / bar()) * bar())));
-  const x2s = (e: PointerEvent) => { const r = node.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * view.length; };
-  let down = -1, drag = false, x0 = 0;
-  node.addEventListener('pointerdown', (e) => { if (e.button || !view.length) return; node.setPointerCapture(e.pointerId); down = x2s(e); x0 = e.clientX; drag = false; });
-  node.addEventListener('pointermove', (e) => {
-    if (down < 0 || !node.hasPointerCapture(e.pointerId)) return;
+/**
+ * Bars and beats, playhead and section. Click to jump, drag to select bars (Shift: beats), wheel to zoom.
+ * The strip along the bottom is always the whole song.
+ */
+export function timeline(view: View, seek: (s: number) => void, select: (s: Section | null) => void, scrolled: () => void) {
+  const node = el('section', 'transport'); node.setAttribute('aria-label', 'Timeline');
+  const box = el('div', 'time'), c = el('canvas'), g = c.getContext('2d')!;
+  const read = el('div', 'readout'), big = el('output', 'big01', '1.1'), clock = el('output', 'clock', '0:00');
+  read.append(el('span', 'cap2', 'Bar and beat'), big, clock);
+  const zoom = el('div', 'zoom'), inB = button('+', '', 'small'), outB = button('−', '', 'small'), allB = button('Whole song', '', 'small');
+  inB.setAttribute('aria-label', 'Zoom in'); outB.setAttribute('aria-label', 'Zoom out');
+  const pm = el('div', 'pm'); pm.append(outB, inB); zoom.append(pm, allB);
+  box.append(c); node.append(read, box, zoom);
+  box.tabIndex = 0; box.setAttribute('role', 'slider'); box.setAttribute('aria-label', 'Position in the song');
+
+  const show = (start: number, span: number) => {
+    span = Math.min(view.length, Math.max(beatLength(view) * 4, span));
+    view.start = Math.max(0, Math.min(view.length - span, start)); view.end = view.start + span;
+    scrolled();
+  };
+  const zoomBy = (k: number, around: number) => { const span = view.end - view.start, f = (around - view.start) / span, n = Math.min(view.length, Math.max(beatLength(view) * 4, span * k)); show(around - f * n, n); };
+  /** Wide enough to read the beats, or the whole song when that already is. */
+  const fit = () => show(0, Math.min(view.length, beatLength(view) * Math.max(16, Math.floor((box.clientWidth || 1200) / 22))));
+  const middle = () => view.pos >= view.start && view.pos <= view.end ? view.pos : (view.start + view.end) / 2;
+  inB.addEventListener('click', () => zoomBy(0.5, middle())); outB.addEventListener('click', () => zoomBy(2, middle())); allB.addEventListener('click', () => show(0, view.length));
+
+  const snap = (s: number, grid: number, f: (x: number) => number) => Math.min(view.length, Math.max(0, Math.round(view.barOne + f((s - view.barOne) / grid) * grid)));
+  const at = (e: MouseEvent, whole: boolean) => { const r = box.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); return whole ? f * view.length : view.start + f * (view.end - view.start); };
+  let down = -1, drag = false, x0 = 0, over = false;
+  box.addEventListener('pointerdown', (e) => {
+    if (e.button || !view.length) return;
+    box.setPointerCapture(e.pointerId); over = e.clientY > box.getBoundingClientRect().bottom - OVER; down = at(e, over); x0 = e.clientX; drag = false;
+    if (over) show(down - (view.end - view.start) / 2, view.end - view.start);
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (down < 0 || !box.hasPointerCapture(e.pointerId)) return;
+    if (over) { down = at(e, true); show(down - (view.end - view.start) / 2, view.end - view.start); return; }
     if (!drag && Math.abs(e.clientX - x0) < 6) return;
     drag = true;
-    const s = x2s(e), a = Math.min(down, s), b = Math.max(down, s);
-    const from = e.shiftKey ? Math.round(a) : snap(a, Math.floor), to = e.shiftKey ? Math.round(b) : snap(b, Math.ceil);
+    const s = at(e, false), grid = beatLength(view) * (e.shiftKey ? 1 : 4), from = snap(Math.min(down, s), grid, Math.floor), to = snap(Math.max(down, s), grid, Math.ceil);
     if (to > from) select({ from, to });
   });
-  node.addEventListener('lostpointercapture', () => { if (down >= 0 && !drag) seek(down); down = -1; });
-  node.addEventListener('dblclick', () => select(null));
-  node.addEventListener('keydown', (e) => {
+  box.addEventListener('lostpointercapture', () => { if (down >= 0 && !drag) seek(Math.min(view.length - 1, Math.floor(down))); down = -1; });
+  box.addEventListener('dblclick', () => select(null));
+  box.addEventListener('wheel', (e) => {
+    if (!view.length) return; e.preventDefault();
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) show(view.start + (e.deltaX || e.deltaY) / box.clientWidth * (view.end - view.start), view.end - view.start);
+    else zoomBy(Math.pow(1.0018, e.deltaY), at(e, false));
+  }, { passive: false });
+  box.addEventListener('keydown', (e) => {
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return;
-    e.preventDefault(); seek(Math.min(view.length - 1, Math.max(0, view.pos + d * bar() / (e.shiftKey ? 4 : 1))));
+    e.preventDefault(); const b = beatLength(view) * (e.shiftKey ? 1 : 4);
+    seek(Math.min(view.length - 1, Math.max(0, Math.round(view.barOne + (Math.round((view.pos - view.barOne) / b) + d) * b))));
   });
+
+  let shown = '', lastPos = 0;
   const draw = () => {
-    const w = node.clientWidth, h = node.clientHeight, k = devicePixelRatio || 1;
-    if (c.width !== Math.round(w * k) || c.height !== Math.round(h * k)) { c.width = Math.round(w * k); c.height = Math.round(h * k); }
-    g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, h);
+    const w = box.clientWidth, H = box.clientHeight, k = devicePixelRatio || 1;
+    if (c.width !== Math.round(w * k) || c.height !== Math.round(H * k)) { c.width = Math.round(w * k); c.height = Math.round(H * k); }
+    g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, H);
     if (!view.length) return;
-    const X = (s: number) => s / view.length * w;
+    // Turn the page when the playhead leaves the screen, or jumps
+    const span = view.end - view.start;
+    if (down < 0 && view.pos !== lastPos && (view.pos < view.start || view.pos > view.end) && span < view.length) show(view.pos - span * 0.04, span);
+    lastPos = view.pos;
+    const h = H - OVER, X = (s: number) => (s - view.start) / (view.end - view.start) * w, beat = beatLength(view), px = beat / (view.end - view.start) * w;
+    const [bar, bt] = barBeat(view, view.pos);
+    const first = Math.floor((view.start - view.barOne) / beat), last = Math.ceil((view.end - view.barOne) / beat);
+    let every = 1; while (px * 4 * every < 38) every *= 2;
+    for (let n = Math.floor(first / 4); n * 4 <= last; n++) { if (n % 2) continue; const x = X(view.barOne + n * 4 * beat); g.fillStyle = '#ffffff0c'; g.fillRect(x, 0, px * 4, h); }
     if (view.section) {
-      const { from, to } = view.section, a = X(from), b = X(to);
+      const a = X(view.section.from), b = X(view.section.to);
       g.fillStyle = view.punch ? '#b3261e88' : view.loop ? '#d98e1f66' : '#ffffff2b'; g.fillRect(a, 0, b - a, h);
-      g.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; g.fillRect(a, 0, 2, h); g.fillRect(b - 2, 0, 2, h);
+      g.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; g.fillRect(a, 0, 3, h); g.fillRect(b - 3, 0, 3, h);
     }
-    const wide = X(bar()); let every = 1; while (wide * every < 34) every *= 2;
-    g.font = "700 12px 'Barlow Condensed', sans-serif"; g.fillStyle = '#cfc7ae'; g.textBaseline = 'top';
-    for (let n = Math.ceil(-view.barOne / bar()); ; n++) {
-      const s = view.barOne + n * bar(); if (s >= view.length) break;
-      if (n % every) continue;
-      const x = X(s); g.globalAlpha = .45; g.fillRect(x, 0, 1, h); g.globalAlpha = 1; g.fillText(String(n < 0 ? n : n + 1), x + 4, 3);
+    if (px >= 10) { g.fillStyle = view.recording ? '#ff5a4d44' : '#ffffff2e'; g.fillRect(X(view.barOne + ((bar - 1) * 4 + bt - 1) * beat), h * 0.5, px, h * 0.5); } // the beat being played
+    g.textBaseline = 'top';
+    for (let n = first; n <= last; n++) {
+      const x = X(view.barOne + n * beat), down1 = ((n % 4) + 4) % 4 === 0, m = Math.floor(n / 4);
+      if (down1) {
+        if (((m % every) + every) % every) continue;
+        g.fillStyle = '#e9dfc4'; g.fillRect(x, 0, 1.5, h); g.font = `700 ${h > 60 ? 19 : 16}px ${FONT}`; g.fillText(String(m + 1), x + 6, 5);
+        if (px >= 30) { g.fillStyle = '#b9b199'; g.font = `500 13px ${FONT}`; g.fillText('1', x + 6, h * 0.62); }
+      } else if (px >= 6) {
+        g.fillStyle = '#7f8c84'; g.fillRect(x, h * 0.5, 1, h * 0.5);
+        if (px >= 30) { g.fillStyle = '#b9b199'; g.font = `500 13px ${FONT}`; g.fillText(String(((n % 4) + 4) % 4 + 1), x + 6, h * 0.62); }
+      }
     }
-    g.fillStyle = '#8fd07a'; let last = -9;
-    for (const t of view.marks) { const x = Math.round(X(t)); if (x > last + 1) { g.fillRect(x, h - 8, 2, 6); last = x; } }
-    g.fillStyle = view.recording ? '#ff5a4d' : '#fff'; g.fillRect(X(view.pos) - 1, 0, 2, h);
-    const s = view.pos / view.rate; node.setAttribute('aria-valuenow', s.toFixed(1)); node.setAttribute('aria-valuetext', `Bar ${Math.floor((view.pos - view.barOne) / bar()) + 1}`);
-    node.setAttribute('aria-valuemin', '0'); node.setAttribute('aria-valuemax', (view.length / view.rate).toFixed(1));
+    g.fillStyle = '#8fd07a'; let lastX = -9;
+    for (const t of view.marks) { if (t < view.start || t > view.end) continue; const x = Math.round(X(t)); if (x > lastX + 1) { g.fillRect(x, h - 6, 2, 5); lastX = x; } }
+    // Whole song
+    const O = (s: number) => s / view.length * w;
+    g.fillStyle = '#1f2e28'; g.fillRect(0, h, w, OVER); g.fillStyle = '#5f7a6d'; g.fillRect(O(view.start), h + 2, Math.max(4, O(view.end) - O(view.start)), OVER - 4);
+    if (view.section) { g.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; g.fillRect(O(view.section.from), h + 2, Math.max(2, O(view.section.to) - O(view.section.from)), 3); }
+    g.fillStyle = '#8fd07a'; lastX = -9; for (const t of view.marks) { const x = Math.round(O(t)); if (x > lastX + 1) { g.fillRect(x, h + 9, 2, 4); lastX = x; } }
+    g.fillStyle = view.recording ? '#ff5a4d' : '#fff'; g.fillRect(X(view.pos) - 1, 0, 2.5, h); g.fillRect(O(view.pos) - 1, h, 2, OVER);
+
+    const text = `${bar}.${bt}`, s = view.pos / view.rate;
+    if (text !== shown) { shown = text; big.textContent = text; box.setAttribute('aria-valuetext', `Bar ${bar}, beat ${bt}`); }
+    clock.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    box.setAttribute('aria-valuenow', s.toFixed(1)); box.setAttribute('aria-valuemin', '0'); box.setAttribute('aria-valuemax', (view.length / view.rate).toFixed(1));
   };
-  return { node, draw };
+  return { node, draw, fit };
 }

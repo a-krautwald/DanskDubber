@@ -1,6 +1,6 @@
 {
   "name": "danskdubber",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "A dub mixing desk in the browser",
@@ -17,5 +17,8 @@
     "@fontsource/permanent-marker": "^5.3.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "wasm-media-encoders": "^0.7.0"
   }
 }

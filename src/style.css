@@ -74,14 +74,14 @@ kbd { font: 500 12px/1 'Barlow Condensed', sans-serif; border: 1px solid current
 }
 
 .strip .row:has(.knob + .knob) { gap: 0; }
-@media (max-height: 860px) {
+@media (max-height: 985px) {
   .knob.huge { --d: 88px; } .knob.large { --d: 42px; } .knob.mid { --d: 31px; }
   .unit { padding: 6px 16px; gap: 6px; } .big .row { padding-top: 16px; } .wide { padding: 8px 14px; }
   .fader { min-height: 120px; } .strip { gap: 5px; padding-bottom: 6px; } .mute { padding: 7px; }
   .tape { padding: 5px 4px; } .return .dymo { padding: 7px 4px; } .foot { margin-top: 5px; } .side .hint { display: none; }
 }
 
-.time { flex: 1; min-width: 200px; height: 38px; background: #0c1512; border: 1px solid #40534b; border-radius: 3px; cursor: pointer; touch-action: none; overflow: hidden; }
+.time { flex: 1; min-width: 200px; height: 104px; background: #0c1512; border: 1px solid #40534b; border-radius: 3px; cursor: pointer; touch-action: none; overflow: hidden; }
 .time canvas { display: block; width: 100%; height: 100%; }
 .recbar { display: flex; align-items: center; gap: 6px; max-width: 1560px; margin: 0 auto 8px; }
 .recbar .small { padding: 6px 8px; } .modes { display: flex; } .modes .btn { border-radius: 0; margin-left: -1px; } .btn:disabled { opacity: .5; cursor: default; }
@@ -97,3 +97,23 @@ kbd { font: 500 12px/1 'Barlow Condensed', sans-serif; border: 1px solid current
 .moves h2 { font-size: 17px; margin-bottom: 8px; } .lane { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px; align-items: center; margin-bottom: 4px; }
 .lane canvas { width: 100%; height: 26px; background: #1a2823; border-radius: 2px; } .lane .name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .line { position: absolute; left: 0; top: 38px; bottom: 12px; width: 1px; background: #fff; pointer-events: none; }
+
+.transport { display: flex; gap: 12px; align-items: stretch; max-width: 1560px; margin: 0 auto 8px; }
+.readout { width: 128px; display: flex; flex-direction: column; justify-content: center; background: #0c1512; border: 1px solid #40534b; border-radius: 3px; padding: 4px 10px; }
+.readout .cap2 { font-size: 13px; opacity: .8; } .big01 { font-size: 46px; line-height: .95; font-weight: 700; font-variant-numeric: tabular-nums; color: #f0a93a; } .readout .clock { text-align: left; font-size: 18px; }
+.recording .big01 { color: #ff7a6e; }
+.zoom { display: flex; flex-direction: column; justify-content: center; gap: 6px; } .pm { display: flex; gap: 6px; } .pm .btn { flex: 1; font-size: 18px; padding: 6px; }
+.proj { flex: 1; min-width: 60px; text-align: right; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 4px; }
+.top .btn { padding-block: 8px; }
+dialog { border: 0; padding: 0; margin: auto; background: var(--panel); color: var(--ink); border-radius: 5px; border-top: 8px solid var(--wood); box-shadow: 0 20px 60px #000c; } dialog::backdrop { background: #06100ccc; }
+.dlg { width: 420px; padding: 20px 22px; display: grid; gap: 14px; font-size: 16px; } .dlg h2 { font-size: 22px; } .acts { display: flex; justify-content: flex-end; gap: 8px; }
+.fields { display: grid; gap: 10px; } .field { display: grid; grid-template-columns: 130px 1fr; align-items: center; } .field input, .field select { font: inherit; padding: 7px 8px; background: #f7f1de; color: var(--ink); border: 1px solid #0009; border-radius: 3px; user-select: text; min-width: 0; }
+.dlg progress { width: 100%; height: 14px; accent-color: var(--red); } .fine { font-size: 13px; }
+@media (max-height: 985px) {
+  .rack { grid-template-columns: 1fr 1fr; } .rack .unit { grid-column: span 2; } .rack .unit:nth-last-child(-n+2) { grid-column: span 1; border-bottom: 0; padding-inline: 12px; }
+  .rack .unit:nth-last-child(2) { border-right: 1px solid var(--edge); } .rack .unit:nth-last-child(-n+2) .row { flex-wrap: wrap; justify-content: space-around; } .rack .unit:nth-last-child(2) .wide { width: 100%; }
+  .pair .vu { width: 80px; } .fader { min-height: max(100px, calc(100vh - 702px)); }
+}
+@media (max-height: 860px) {
+  .time { height: 76px; } .big01 { font-size: 36px; } .readout .cap2 { display: none; } .fader { min-height: max(100px, calc(100vh - 672px)); }
+}

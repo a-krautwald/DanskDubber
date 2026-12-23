@@ -1,17 +1,24 @@
 import workletUrl from '../engine/worklet.ts?worker&url';
-import type { Report, ToEngine } from '../engine/worklet.ts';
+import exportUrl from '../export/export.worker.ts?worker&url';
+import type { FromExport, Order } from '../export/export.worker.ts';
+import type { Lent, Report, ToEngine } from '../engine/worklet.ts';
 import { compact, type Stem } from './compact.ts';
 import type { Mode, Moves } from '../engine/automation.ts';
-import { PARAMS, PARAM_INDEX } from '../engine/params.ts';
+import { CHANNELS, PARAMS, PARAM_INDEX } from '../engine/params.ts';
 
 /** Talks to the audio thread, and is the single route by which any control changes. */
 export class Desk {
-  readonly ctx = new AudioContext({ latencyHint: 'interactive' });
+  // A fixed rate, so a project sounds and lines up the same on every computer.
+  readonly ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
   onReport: (r: Report) => void = () => {};
   playing = false;
   /** Plain settings: what each control returns to where it has no moves. */
   readonly base = PARAMS.map((p) => p.def);
   readonly lanes = new Map<number, Moves>();
+  /** Called when the user changes any setting. */
+  onEdit: () => void = () => {};
+  private recording = false;
+  private lent: ((m: Lent) => void) | null = null;
   private holding = new Map<number, ReturnType<typeof setTimeout> | null>();
   private node!: AudioWorkletNode;
   private values = PARAMS.map((p) => p.def);
@@ -23,7 +30,8 @@ export class Desk {
     const url = inline ? `data:text/javascript;charset=utf-8,${encodeURIComponent(inline)}` : workletUrl;
     await this.ctx.audioWorklet.addModule(url);
     this.node = new AudioWorkletNode(this.ctx, 'danskdubber-desk', { numberOfInputs: 0, outputChannelCount: [2] });
-    this.node.port.onmessage = (e: MessageEvent<Report>) => {
+    this.node.port.onmessage = (e: MessageEvent<Report | Lent>) => {
+      if ('lent' in e.data) { this.lent?.(e.data); return; }
       for (const [i, v] of e.data.moved) if (!this.holding.has(i)) this.note(i, v);
       for (const [i, v] of e.data.rebased) this.base[i] = v;
       this.onReport(e.data);
@@ -38,7 +46,10 @@ export class Desk {
     if (i === undefined) return;
     const d = PARAMS[i], x = Math.min(d.max, Math.max(d.min, v));
     this.send({ t: 'set', i, v: x });
+    // The engine has the last word on plain settings, but it is silent until audio first starts.
+    if (!(this.recording && this.playing) && d.kind !== 'trigger' && !this.lanes.get(i)?.t.length) this.base[i] = x;
     if (d.kind !== 'trigger') this.note(i, x);
+    this.onEdit();
   }
   private note(i: number, v: number) { this.values[i] = v; this.watchers.get(PARAMS[i].id)?.forEach((f) => f(v)); }
   /** Taking hold of a control, or letting go. */
@@ -59,7 +70,7 @@ export class Desk {
   }
   /** Jump to a value and stay there, whatever the recording mode. */
   tap(id: string, v: number) { this.touch(id, true, true); this.set(id, v); this.touch(id, false); }
-  record(on: boolean, mode: Mode, armed: Set<string>) { this.send({ t: 'rec', on, mode, armed: Uint8Array.from(PARAMS, (p) => armed.has(p.group) ? 1 : 0) }); }
+  record(on: boolean, mode: Mode, armed: Set<string>) { this.recording = on; this.send({ t: 'rec', on, mode, armed: Uint8Array.from(PARAMS, (p) => armed.has(p.group) ? 1 : 0) }); }
   section(from: number, to: number, loop: boolean, punch: boolean) { this.send({ t: 'section', from, to, loop, punch }); }
   putLanes(list: [number, Moves][]) { for (const [i, m] of list) this.lanes.set(i, m); this.send({ t: 'lanes', lanes: list }); }
   watch(id: string, f: (v: number) => void) {
@@ -75,7 +86,23 @@ export class Desk {
     const L = s?.L ?? null, R = s?.R ?? null;
     this.send({ t: 'stem', ch, L, R, scale: s?.scale ?? 1 }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
   }
-  async decode(f: File): Promise<Stem> {
+  /** Mix the whole song down in the background, with the same engine as the desk. */
+  async export(o: Omit<Order, 'job'> & { tail: number }, progress: (p: number) => void, cancelled: AbortSignal): Promise<{ blob: Blob; seconds: number }> {
+    await this.ctx.resume();
+    const stems = await new Promise<Order['job']['stems']>((ok) => { const got: Order['job']['stems'] = []; this.lent = (m) => { got[m.lent] = m.stem; if (m.lent === CHANNELS - 1) { this.lent = null; ok(got); } }; this.send({ t: 'lend' }); });
+    const inline = (globalThis as { __DESK_EXPORT__?: string }).__DESK_EXPORT__;
+    const w = new Worker(inline ? `data:text/javascript;charset=utf-8,${encodeURIComponent(inline)}` : exportUrl, { type: 'module' });
+    try {
+      return await new Promise((ok, no) => {
+        cancelled.addEventListener('abort', () => no(new Error('Cancelled.')));
+        w.onerror = (e) => no(new Error(e.message || 'The export could not start.'));
+        w.onmessage = (e: MessageEvent<FromExport>) => { const m = e.data; if ('done' in m) progress(m.done); else if ('error' in m) no(new Error(m.error)); else ok(m); };
+        const { tail, ...rest } = o, order: Order = { ...rest, job: { rate: this.ctx.sampleRate, stems, base: this.base, lanes: [...this.lanes].filter(([, m]) => m.t.length), tail } };
+        w.postMessage(order, stems.flatMap((s) => s ? [s.L, s.R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer) : []));
+      });
+    } finally { w.terminate(); }
+  }
+  async decode(f: Blob): Promise<Stem> {
     const b = await this.ctx.decodeAudioData(await f.arrayBuffer());
     return compact(b.getChannelData(0), b.numberOfChannels > 1 ? b.getChannelData(1) : null, b.sampleRate);
   }

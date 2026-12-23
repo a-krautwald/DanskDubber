@@ -8,6 +8,10 @@ import { compact, type Stem } from './audio/compact.ts';
 import { LOOP_BPM, LOOP_NAMES, renderTestLoop } from './audio/testloop.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
 import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
+import { ask, exportDialog } from './ui/dialogs.ts';
+import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
+import { Store } from './project/store.ts';
+import { readZip, writeZip } from './project/zip.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
 import { timeline, type Section, type View } from './ui/timeline.ts';
 
@@ -20,6 +24,8 @@ const RED = '#b3261e', AMBER = '#d98e1f', BLUE = '#2f6f9f', CREAM = '#e9dfc4', B
 const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
 let bpm = LOOP_BPM, demo = true;
+/** A starting balance for the test loop that already sounds like something. */
+const LOOP_MIX: Record<string, number> = { 'ch1.spring': 0.1, 'ch4.echo': 0.18, 'ch4.spring': 0.2, 'ch6.spring': 0.2, 'ch7.echo': 0.35, 'ch7.spring': 0.25, 'ch2.pan': 0.2, 'ch4.pan': 0.3, 'ch5.pan': -0.35, 'ch6.pan': -0.15 };
 const names = [...LOOP_NAMES];
 /** Length of the user's own stem on each channel; 0 is empty. */
 const seconds: number[] = new Array(CHANNELS).fill(0);
@@ -47,9 +53,8 @@ async function build() {
   const h1 = el('h1'); h1.append('Dansk', el('b', '', 'Dubber'));
   const play = button('Play', 'Space', 'play');
   const rewind = button('To start', 'Home');
-  const clock = el('output', 'clock', '0:00');
-  const view: View = { length: 0, pos: 0, rate: desk.ctx.sampleRate, bpm, barOne: 0, section: null, recording: false, loop: true, punch: false, marks: [] };
-  const line = timeline(view, (s) => desk.seek(s), (s) => setSection(s));
+  const view: View = { length: 0, pos: 0, rate: desk.ctx.sampleRate, bpm, barOne: 0, start: 0, end: 0, section: null, recording: false, playing: false, loop: true, punch: false, marks: [] };
+  const line = timeline(view, (s) => desk.seek(s), (s) => setSection(s), () => panel.repaint());
   // Recording
   const armed = new Set(PARAMS.map((p) => p.group)), arms = new Map<string, HTMLButtonElement>();
   let recording = false, mode: Mode = 'touch', punch = false, looping = true;
@@ -61,11 +66,13 @@ async function build() {
   const tempo = el('input', 'tempo'); tempo.type = 'number'; tempo.min = '40'; tempo.max = '200'; tempo.step = '0.1'; tempo.value = String(bpm); tempo.id = 'bpm';
   const tempoLab = el('label', 'tempoLab', 'BPM'); tempoLab.htmlFor = 'bpm';
   const tap = button('Tap');
-  const load = button('Load stems');
+  const load = button('Load stems'), newB = button('New'), openB = button('Open'), saveB = button('Save', 'Ctrl S'), expB = button('Export');
+  saveB.title = 'Shift-click: save as a new file';
+  const proj = el('span', 'proj', 'Untitled');
   const picker = el('input'); picker.type = 'file'; picker.accept = 'audio/*'; picker.multiple = true; picker.hidden = true;
   const panic = button('Kill all sound', 'Esc', 'panic');
   const status = el('p', 'status', 'Building the test loop…'); status.setAttribute('role', 'status');
-  top.append(h1, play, rewind, clock, line.node, tempoLab, tempo, tap, load, picker, panic);
+  top.append(h1, play, rewind, panic, tempoLab, tempo, tap, proj, load, newB, openB, saveB, expB, picker);
 
   const bar2 = el('div', 'recbar'); bar2.setAttribute('role', 'group'); bar2.setAttribute('aria-label', 'Recording moves');
   const recB = button('Record moves', 'P', 'rec'), undoB = button('Undo pass', 'Ctrl Z', 'small'), redoB = button('Redo', 'Ctrl Y', 'small');
@@ -172,7 +179,7 @@ async function build() {
   const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); ver.append(load01, `Version ${__VERSION__}`);
   foot.append(status, ver);
   const panel = movesPanel(view, (i) => clearMoves([i]));
-  app.replaceChildren(top, bar2, main, foot, panel.node);
+  app.replaceChildren(top, line.node, bar2, main, foot, panel.node);
 
   // Passes: what each recording changed, for undo and redo
   let done: Pass[] = [], undone: Pass[] = [];
@@ -182,17 +189,19 @@ async function build() {
     for (const e of app.querySelectorAll<HTMLElement>('[data-id]')) e.classList.toggle('moves-on', !!desk.lanes.get(PARAM_INDEX.get(e.dataset.id!)!)?.t.length);
     undoB.disabled = !done.length; redoB.disabled = !undone.length;
   };
-  const addPass = (p: Pass) => { done.push(p); undone = []; };
+  const addPass = (p: Pass) => { done.push(p); undone = []; touch(); };
+  const showNames = () => { names.forEach((n, c) => { tapes[c].textContent = n; tapes[c].title = `${n}. Click to load a stem, or drop a file on the strip`; }); fillWhere(); };
+  let busy = false, refit = true;
   const describe = (p: Pass) => { const n = p.after.map(([i]) => moveName(i, names)); return n.length > 3 ? `${n.slice(0, 2).join(', ')} and ${n.length - 2} more` : n.join(', '); };
   const undo = () => {
     if (recording && desk.playing) { status.textContent = 'Stop first, then undo the pass.'; return; }
     const p = done.pop(); if (!p) return;
-    undone.push(p); desk.putLanes(p.before); lanesChanged(); status.textContent = `Undone: ${describe(p)}`;
+    undone.push(p); touch(); desk.putLanes(p.before); lanesChanged(); status.textContent = `Undone: ${describe(p)}`;
   };
   const redo = () => {
     if (recording && desk.playing) { status.textContent = 'Stop first, then redo the pass.'; return; }
     const p = undone.pop(); if (!p) return;
-    done.push(p); desk.putLanes(p.after); lanesChanged(); status.textContent = `Redone: ${describe(p)}`;
+    done.push(p); touch(); desk.putLanes(p.after); lanesChanged(); status.textContent = `Redone: ${describe(p)}`;
   };
   undoB.addEventListener('click', undo); redoB.addEventListener('click', redo);
   function clearMoves(which: number[]) {
@@ -223,7 +232,7 @@ async function build() {
   const sendSection = () => {
     const s = view.section; view.loop = looping; view.punch = punch && !!s;
     desk.loop(looping); desk.section(s?.from ?? 0, s?.to ?? 0, looping, punch);
-    mark(loop, looping); mark(punchB, punch); clearB.disabled = !s; panel.repaint();
+    mark(loop, looping); mark(punchB, punch); clearB.disabled = !s; panel.repaint(); touch();
   };
   function setSection(s: Section | null) { view.section = s; if (!s) punch = false; sendSection(); }
   const beatAt = () => { const b = 60 / bpm * view.rate; return Math.min(view.length, Math.max(0, Math.round(view.barOne + Math.round((view.pos - view.barOne) / b) * b))); };
@@ -231,8 +240,126 @@ async function build() {
   const setTo = () => { const b = beatAt(), s = view.section; if (b > 0) setSection({ from: s && s.from < b ? s.from : 0, to: b }); };
   const setPunch = () => { if (!view.section) { status.textContent = 'Drag on the timeline to choose a section first, then press Punch.'; return; } punch = !punch; sendSection(); };
   fromB.addEventListener('click', setFrom); toB.addEventListener('click', setTo); punchB.addEventListener('click', setPunch);
-  clearB.addEventListener('click', () => setSection(null)); oneB.addEventListener('click', () => { view.barOne = Math.round(view.pos); });
-  addEventListener('beforeunload', (e) => { if (done.length || !demo) e.preventDefault(); });
+  clearB.addEventListener('click', () => setSection(null)); oneB.addEventListener('click', () => { view.barOne = Math.round(view.pos); touch(); status.textContent = 'Bar 1 now starts at the playhead.'; });
+  // Projects. `dirty` is about the saved file; the autosaved session is separate and always current.
+  type Source = { blob: Blob; original: string; key?: string };
+  const sources: (Source | null)[] = new Array(CHANNELS).fill(null);
+  let title = 'Untitled', handle: FileSystemFileHandle | null = null, dirty = false, quiet = true, timer: ReturnType<typeof setTimeout> | undefined;
+  const store = await Store.open();
+  const named = (t: string) => { title = t; proj.textContent = `${t}${dirty ? ' (not saved)' : ''}`; proj.title = t; document.title = `${t} · DanskDubber`; };
+  /** Something worth saving has changed. */
+  function touch() {
+    if (quiet) return;
+    if (!dirty) { dirty = true; named(title); }
+    if (store) { clearTimeout(timer); timer = setTimeout(() => void autosave(), 1200); }
+  }
+  desk.onEdit = touch;
+  const snapshot = (file: (c: number, s: Source) => string): Project => ({
+    app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: title, rate: view.rate, bpm, barOne: view.barOne, section: view.section, loop: looping, demo, names: [...names],
+    stems: sources.flatMap((s, c) => s ? [{ channel: c, file: file(c, s), original: s.original }] : []),
+    controls: Object.fromEntries(PARAMS.filter((d) => d.kind !== 'trigger' && d.kind !== 'hold').map((d) => [d.id, desk.base[PARAM_INDEX.get(d.id)!]])),
+    moves: packMoves(desk.lanes),
+  });
+  async function autosave() {
+    if (!store || quiet) return;
+    try { await store.save(JSON.stringify({ ...snapshot((_, s) => s.key ?? ''), dirty }), new Set(sources.flatMap((s) => s?.key ?? []))); }
+    catch { status.textContent = 'Autosave ran out of space in the browser. Save the project to a file to keep it safe.'; }
+  }
+  const halt = async () => { if (desk.playing) { await desk.play(false); showPlay(); } if (recording) setRec(false); };
+  async function save(as = false): Promise<boolean> {
+    if (busy) return false;
+    await halt();
+    const file = `${title.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Untitled'}.dub`;
+    try {
+      if ((as || !handle) && 'showSaveFilePicker' in window) {
+        handle = await (window as unknown as { showSaveFilePicker(o: object): Promise<FileSystemFileHandle> }).showSaveFilePicker({ suggestedName: file, types: [{ description: 'DanskDubber project', accept: { 'application/x-danskdubber': ['.dub'] } }] });
+        title = handle.name.replace(/\.dub$/i, '');
+      }
+      busy = true; status.textContent = 'Saving…';
+      const path = (c: number, s: Source) => `stems/${c + 1} ${s.original.replace(/[\\/]/g, '-')}`;
+      const zip = await writeZip([{ name: 'project.json', blob: new Blob([JSON.stringify(snapshot(path))]) }, ...sources.flatMap((s, c) => s ? [{ name: path(c, s), blob: s.blob }] : [])]);
+      if (handle) {
+        const w = await handle.createWritable(); await w.write(zip); await w.close();
+        // Without autosave the stems may live inside the file just replaced, so read them from the new one.
+        if (!store) { const now = await readZip(await handle.getFile()); sources.forEach((s, c) => { const b = s && now.get(path(c, s)); if (s && b) s.blob = b; }); }
+      } else download(zip, file);
+      dirty = false; named(title); void autosave();
+      status.textContent = `Saved ${title}.dub`;
+      return true;
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') { status.textContent = `Not saved. ${(e as Error).name === 'NotReadableError' ? 'One of the stem files has been moved or changed since you loaded it. Load it again, then save.' : (e as Error).message}`; }
+      return false;
+    } finally { busy = false; }
+  }
+  const download = (b: Blob, name: string) => { const a = el('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  /** True when it is fine to replace what is on the desk. */
+  const mayLeave = async () => {
+    if (!dirty) return true;
+    const a = await ask('Save your changes?', `${title} has changes that are not in a project file.`, 'Cancel', 'Don’t save', 'Save');
+    return a === 'Save' ? save() : a === 'Don’t save';
+  };
+  /** Put a project on the desk. find: where its stems are. */
+  async function apply(p: Project, find: (file: string) => Promise<Blob | null | undefined>, stored: boolean) {
+    await halt(); quiet = true; busy = true;
+    const missing: string[] = [];
+    try {
+      desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); desk.lanes.clear(); done = []; undone = []; desk.panic(); desk.seek(0);
+      for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); sources[c] = null; seconds[c] = 0; }
+      demo = p.demo; bpm = view.bpm = p.bpm; tempo.value = String(+bpm.toFixed(1)); view.barOne = p.barOne;
+      p.names.forEach((n, c) => { names[c] = n; }); showNames();
+      for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, p.controls[d.id] ?? d.def);
+      if (demo) { await new Promise((r) => setTimeout(r, 30)); renderTestLoop(view.rate).forEach((s, c) => desk.stem(c, compact(s, null, view.rate))); }
+      for (const [n, s] of p.stems.entries()) {
+        status.textContent = `Loading ${n + 1} of ${p.stems.length}: ${s.original}`;
+        try {
+          const b = await find(s.file); if (!b) throw new Error();
+          const stem = await desk.decode(b);
+          seconds[s.channel] = stem.seconds; desk.stem(s.channel, stem);
+          sources[s.channel] = { original: s.original, ...(stored ? { blob: b, key: s.file } : await keep(b)) };
+        } catch { missing.push(s.original); names[s.channel] = 'Empty'; }
+      }
+      desk.putLanes(Object.entries(p.moves).map(([id, m]) => [PARAM_INDEX.get(id)!, m]));
+      showNames(); lanesChanged(); lightDivs(); looping = p.loop; setSection(p.section); refit = true;
+    } finally { busy = false; quiet = false; }
+    return missing.length ? ` These stems could not be read: ${missing.join(', ')}.` : '';
+  }
+  async function keep(b: Blob): Promise<{ blob: Blob; key?: string }> { try { if (store) return await store.keep(b); } catch { /* storage full: use the file itself */ } return { blob: b }; }
+  async function openProject(f: File, h: FileSystemFileHandle | null) {
+    if (busy) return;
+    try {
+      const files = await readZip(f), json = files.get('project.json');
+      if (!json) throw new Error('This is not a DanskDubber project.');
+      const p = parseProject(await json.text(), view.rate);
+      if (!await mayLeave()) return;
+      const note = await apply(p, async (n) => files.get(n), false);
+      handle = h; dirty = !!note; named(f.name.replace(/\.dub$/i, '')); void autosave();
+      status.textContent = `Opened ${title}.${note}`;
+    } catch (e) { status.textContent = `Could not open ${f.name}. ${(e as Error).message}`; }
+  }
+  const projPick = el('input'); projPick.type = 'file'; projPick.accept = '.dub'; projPick.hidden = true; top.append(projPick);
+  projPick.addEventListener('change', () => { const f = projPick.files?.[0]; projPick.value = ''; if (f) void openProject(f, null); });
+  const open = async () => {
+    if (!('showOpenFilePicker' in window)) { projPick.click(); return; }
+    try {
+      const [h] = await (window as unknown as { showOpenFilePicker(o: object): Promise<FileSystemFileHandle[]> }).showOpenFilePicker({ types: [{ description: 'DanskDubber project', accept: { 'application/x-danskdubber': ['.dub'] } }] });
+      await openProject(await h.getFile(), h);
+    } catch { /* closed without choosing */ }
+  };
+  const fresh = (): Project => ({ app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: 'Untitled', rate: view.rate, bpm: LOOP_BPM, barOne: 0, section: null, loop: true, demo: true, names: [...LOOP_NAMES], stems: [], controls: { ...LOOP_MIX, 'echo.time': 45000 / LOOP_BPM }, moves: {} });
+  newB.addEventListener('click', async () => { if (busy || !await mayLeave()) return; await apply(fresh(), async () => null, false); handle = null; dirty = false; named('Untitled'); void autosave(); status.textContent = 'New project, with the test loop. Load your own stems to replace it.'; });
+  openB.addEventListener('click', () => void open());
+  saveB.addEventListener('click', (e) => void save(e.shiftKey));
+  expB.addEventListener('click', async () => {
+    if (busy) return; await halt();
+    exportDialog(title === 'Untitled' ? 'Untitled dub' : title, async (o, progress, cancelled) => {
+      const { blob, seconds: s } = await desk.export(o, progress, cancelled);
+      const name = `${[o.artist, o.title].filter(Boolean).join(' - ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Dub'}.${o.format}`;
+      download(blob, name);
+      return `${name} is ready: ${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}, ${(blob.size / 1e6).toFixed(1)} MB. It is in your downloads.`;
+    });
+  });
+  addEventListener('beforeunload', (e) => { if (busy || (dirty && !store)) e.preventDefault(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) { clearTimeout(timer); void autosave(); } });
 
   // Transport behaviour
   const showPlay = () => { play.classList.toggle('on', desk.playing); play.firstElementChild!.textContent = desk.playing ? 'Stop' : 'Play'; };
@@ -246,7 +373,7 @@ async function build() {
   const setBpm = (v: number) => {
     if (!(v >= 40 && v <= 200)) return;
     const on = divs.find(({ b }) => b.classList.contains('on'));
-    bpm = view.bpm = v; if (on) desk.set('echo.time', 60000 / bpm * on.beats); else lightDivs();
+    bpm = view.bpm = v; touch(); if (on) desk.set('echo.time', 60000 / bpm * on.beats); else lightDivs();
   };
   tempo.addEventListener('change', () => { setBpm(Number(tempo.value)); tempo.value = String(+bpm.toFixed(1)); });
   let taps: number[] = [];
@@ -262,13 +389,14 @@ async function build() {
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => { e.preventDefault(); void loadFiles([...(e.dataTransfer?.files ?? [])], -1); });
   /** from: a channel, or -1 for the desk as a whole. Several files onto the desk replace what is there. */
-  let busy = false;
   async function loadFiles(files: File[], from: number) {
     if (!files.length) return;
+    if (files.length === 1 && /\.dub$/i.test(files[0].name)) { void openProject(files[0], null); return; }
     if (busy) { status.textContent = 'Still loading the last stems. Try again in a moment.'; return; }
     busy = true;
     files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const whole = from < 0 && files.length > 1;
+    if (dirty && (demo ? view.marks.length > 0 : whole)) { busy = false; if (!await mayLeave()) return; busy = true; }
     if (from < 0) from = whole || demo ? 0 : Math.max(0, seconds.indexOf(0));
     const room = files.slice(0, CHANNELS - from), notes: string[] = [], labels = tidyNames(room.map((f) => f.name));
     let fresh = demo || whole, count = 0;
@@ -278,7 +406,8 @@ async function build() {
       try { stem = await desk.decode(f); } catch { notes.push(`${f.name} is not an audio file this browser can read.`); continue; }
       if (fresh) { // only clear the desk once something has actually loaded
         if (desk.playing) { await desk.play(false); showPlay(); }
-        for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; }
+        for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; sources[c] = null; }
+        if (!demo) { handle = null; named('Untitled'); }
         desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); done = []; undone = []; view.barOne = 0; setSection(null);
         if (demo) { // the test loop's own balance would make no sense on other stems
           for (const d of PARAMS) if (d.id.startsWith('ch')) desk.set(d.id, d.def);
@@ -287,10 +416,9 @@ async function build() {
         fresh = demo = false; desk.seek(0);
       }
       seconds[from + i] = stem.seconds; names[from + i] = labels[i]; count++;
-      desk.stem(from + i, stem);
+      desk.stem(from + i, stem); sources[from + i] = { original: f.name, ...(await keep(f)) };
     }
-    names.forEach((n, c) => { tapes[c].textContent = n; tapes[c].title = `${n}. Click to load a stem, or drop a file on the strip`; });
-    fillWhere(); lanesChanged();
+    showNames(); lanesChanged(); refit = true; if (count) touch();
     const long = seconds.filter((x) => x > 0), spread = Math.max(...long) - Math.min(...long);
     if (count) notes.unshift(`${count} ${count === 1 ? 'stem' : 'stems'} loaded. Set the BPM so the echo times fit.`);
     if (count && spread > 1) notes.push(`The stems differ in length by ${Math.round(spread)} seconds, so check that they all start at the same point.`);
@@ -310,6 +438,9 @@ async function build() {
   addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !(e.target instanceof HTMLInputElement)) {
       const k = e.key.toLowerCase();
+      if (document.querySelector('dialog')) return;
+      if (k === 's') { e.preventDefault(); if (!e.repeat) void save(e.shiftKey); return; }
+      if (k === 'o') { e.preventDefault(); void open(); return; }
       if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
     }
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type === 'number') || e.target instanceof HTMLSelectElement) return;
@@ -338,11 +469,11 @@ async function build() {
 
   let writing = '';
   desk.onReport = (r) => {
-    r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.length = r.length; view.pos = r.pos;
+    r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.pos = r.pos; view.playing = desk.playing;
+    if (r.length !== view.length) { view.length = r.length; refit = true; if (view.section && view.section.to > r.length && r.length) setSection(null); }
+    if (refit && r.length && !busy) { refit = false; line.fit(); }
     if (r.ended) { desk.playing = false; showPlay(); }
     if (r.load !== undefined) { load01.textContent = `Audio load ${Math.round(r.load * 100)}% `; load01.classList.toggle('high', r.load > 0.7); }
-    const s = r.pos / desk.ctx.sampleRate;
-    clock.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     if (r.passes.length) {
       for (const p of r.passes) { for (const [i, m] of p.after) desk.lanes.set(i, m); addPass(p); }
       lanesChanged(); status.textContent = `Recorded: ${describe(r.passes[r.passes.length - 1])}`;
@@ -356,12 +487,19 @@ async function build() {
   const frame = () => { for (const m of meters) m.tick(); line.draw(); panel.playhead(); requestAnimationFrame(frame); };
   frame();
 
-  // A starting balance that already sounds like something
-  for (const [id, v] of [['ch1.spring', 0.1], ['ch4.echo', 0.18], ['ch4.spring', 0.2], ['ch6.spring', 0.2], ['ch7.echo', 0.35], ['ch7.spring', 0.25], ['ch2.pan', 0.2], ['ch4.pan', 0.3], ['ch5.pan', -0.35], ['ch6.pan', -0.15]] as const) desk.set(id, v);
-  setBpm(LOOP_BPM); desk.set('echo.time', 60000 / bpm * 0.75);
-  await new Promise((r) => setTimeout(r, 30));
-  renderTestLoop(desk.ctx.sampleRate).forEach((s, c) => desk.stem(c, compact(s, null, desk.ctx.sampleRate)));
-  status.textContent = 'Press Space to play. Press P to record your moves.';
+  // Pick up where the last visit left off, or start with the test loop
+  let note = 'Press Space to play. Press P to record your moves.', restored = false;
+  const last = await store?.load().catch(() => null);
+  if (last) {
+    try {
+      const p = parseProject(last, view.rate), missing = await apply(p, (key) => store!.get(key), true);
+      dirty = (JSON.parse(last) as { dirty?: boolean }).dirty === true || !!missing; named(p.name); restored = true;
+      if (!p.demo || Object.keys(p.moves).length) note = `Picked up where you left off.${missing} Press New to start afresh.`;
+    } catch (e) { console.warn(e); }
+  }
+  if (!restored) { await apply(fresh(), async () => null, false); named('Untitled'); }
+  if (!store) note += ' Autosave is off here, so remember to save.';
+  status.textContent = note;
   lanesChanged();
   document.body.dataset.ready = '1';
 }

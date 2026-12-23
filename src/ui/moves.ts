@@ -21,16 +21,16 @@ export function movesPanel(view: View, clear: (i: number) => void) {
   let kept: [number, Moves, number, HTMLCanvasElement][] = [];
   const paint = ([i, m, base, c]: (typeof kept)[number]) => {
     const w = c.clientWidth, h = c.clientHeight, k = devicePixelRatio || 1, p = PARAMS[i], g = c.getContext('2d')!;
-    if (!w || !view.length) return;
+    if (!w || view.end <= view.start) return;
     c.width = w * k; c.height = h * k; g.scale(k, k);
-    const X = (s: number) => s / view.length * w, Y = (v: number) => h - 3 - (h - 6) * (v - p.min) / (p.max - p.min);
+    const X = (s: number) => (s - view.start) / (view.end - view.start) * w, Y = (v: number) => h - 3 - (h - 6) * (v - p.min) / (p.max - p.min);
     if (view.section) { g.fillStyle = '#ffffff1f'; g.fillRect(X(view.section.from), 0, X(view.section.to) - X(view.section.from), h); }
     g.fillStyle = g.strokeStyle = '#8fd07a';
     if (p.kind === 'trigger') { for (const t of m.t) g.fillRect(X(t) - 1, 3, 3, h - 6); return; }
     if (p.kind === 'switch' && p.max === 1 || p.kind === 'hold') {
-      let from = 0, v = base;
-      const block = (to: number) => { if (v > 0.5) g.fillRect(X(from), 4, Math.max(2, X(to) - X(from)), h - 8); };
-      m.t.forEach((t, n) => { block(t); from = t; v = m.v[n]; }); block(view.length); return;
+      let from = view.start, v = base;
+      const block = (to: number) => { if (v > 0.5 && X(to) > 0 && X(from) < w) g.fillRect(X(from), 4, Math.max(2, X(to) - X(from)), h - 8); };
+      m.t.forEach((t, n) => { block(t); from = t; v = m.v[n]; }); block(view.end); return;
     }
     g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, Y(base)); let y = Y(base);
     m.t.forEach((t, n) => { g.lineTo(X(t), y); y = Y(m.v[n]); g.lineTo(X(t), y); }); g.lineTo(w, y); g.stroke();
@@ -53,7 +53,8 @@ export function movesPanel(view: View, clear: (i: number) => void) {
     },
     playhead() {
       const c = kept[0]?.[3]; if (!c || !view.length) return;
-      head.style.transform = `translateX(${c.offsetLeft + view.pos / view.length * c.clientWidth}px)`;
+      const f = (view.pos - view.start) / (view.end - view.start);
+      head.hidden = f < 0 || f > 1; head.style.transform = `translateX(${c.offsetLeft + f * c.clientWidth}px)`;
     },
   };
 }

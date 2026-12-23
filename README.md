@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, and sweep the mix with a big stepped high-pass filter.
 
-**Status: 0.3.0, moves can be recorded and overdubbed.** Saving projects and MP3 export come next.
+**Status: 0.4.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -24,6 +24,7 @@ Built for desktop Chrome with mouse and keyboard. Everything runs in the browser
 | N, M | Section starts, ends at the playhead |
 | O | Punch: record only inside the section |
 | Ctrl Z, Ctrl Y | Undo, redo a pass |
+| Ctrl S, Ctrl O | Save, open a project |
 
 Knobs and faders: drag up and down, use the wheel, or focus and use the arrow keys. Shift gives fine control and double-click resets.
 
@@ -36,6 +37,14 @@ Arm the channels to record with the red buttons (Shift-click arms only that one)
 - **Write** replaces everything on the armed channels.
 
 Drag on the timeline to select bars for looping, punching in or clearing. Every run is a pass that can be undone.
+
+## Projects and export
+
+A `.dub` file is an ordinary zip holding `project.json` and your original stem files, untouched. The current session is also autosaved in the browser and comes back on the next visit.
+
+Export performs the whole song in the background with the same audio engine and gives you an MP3 (up to 320 kbps) or a 24-bit WAV.
+
+MP3 encoding uses [LAME](https://lame.sourceforge.io) (LGPL) through [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) (MIT).
 
 ## Development
 

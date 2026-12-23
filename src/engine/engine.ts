@@ -196,6 +196,7 @@ export class Engine {
     this.length = Math.max(0, ...this.strips.map((t) => t.L?.length ?? 0));
     if (this.pos >= this.length) this.pos = 0;
   }
+  getStem(ch: number) { const { L, R, scale } = this.strips[ch]; return L ? { L, R, scale } : null; }
   seek(sample: number) {
     const to = this.length ? Math.max(0, Math.floor(sample)) % this.length : 0;
     if (!this.playing) { this.pos = to; if (this.jump >= 0) this.jump = to; this.auto.look(to); return; }
