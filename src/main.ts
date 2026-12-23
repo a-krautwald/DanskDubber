@@ -1,5 +1,7 @@
 import '@fontsource/barlow-condensed/latin-500.css';
 import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/national-park/latin-600.css';
+import '@fontsource/national-park/latin-800.css';
 import '@fontsource/permanent-marker/latin-400.css';
 import './style.css';
 import { Desk } from './audio/host.ts';
@@ -24,7 +26,7 @@ const desk = new Desk();
 const app = document.querySelector<HTMLElement>('#app')!;
 const pct = (v: number) => `${Math.round(v * 100)}`;
 const db = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
-const RED = '#b3261e', AMBER = '#d98e1f', BLUE = '#2f6f9f', CREAM = '#e9dfc4', BLACK = '#23282a';
+const RED = '#a3231b', AMBER = '#b8611a', BLUE = '#2c5a80', CREAM = '#6d716f', BLACK = '#17191a';
 const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
 let bpm = LOOP_BPM, demo = true;
@@ -137,9 +139,9 @@ async function build() {
   // Effects rack
   const rack = el('section', 'rack'); rack.setAttribute('aria-label', 'Effects');
   const big = el('section', 'unit big');
-  const bigKnob = knob(desk, 'knob.step', { label: '', name: 'Big Knob high-pass filter', colour: RED, size: 'huge', steps: 11, format: (v) => { const f = KNOB_STEPS[Math.round(v)]; return !f ? 'Out' : f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`; } });
+  const bigKnob = knob(desk, 'knob.step', { label: '', name: 'Big Knob high-pass filter', colour: RED, size: 'huge', steps: 10, format: (v) => { const f = KNOB_STEPS[Math.round(v)]; return !f ? 'Out' : f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`; } });
   const scale = el('div', 'scale'); scale.setAttribute('aria-hidden', 'true');
-  KNOB_STEPS.forEach((f, i) => { const t = el('span', '', !f ? 'out' : f >= 1000 ? `${f / 1000}k` : String(f)), a = (-140 + 280 * i / 11) * Math.PI / 180; t.style.left = `${50 + 50 * Math.sin(a)}%`; t.style.top = `${50 - 50 * Math.cos(a)}%`; scale.append(t); });
+  KNOB_STEPS.forEach((f, i) => { const line = el('i'); line.style.rotate = `${-120 + 24 * i}deg`; scale.append(line); const t = el('span', '', !f ? 'out' : f >= 1000 ? `${f / 1000}k` : String(f)), a = (-120 + 24 * i) * Math.PI / 180; t.style.left = `${50 + 50 * Math.sin(a)}%`; t.style.top = `${50 - 50 * Math.cos(a)}%`; scale.append(t); });
   bigKnob.querySelector('.dial')!.append(scale);
   const where = el('select', 'where'); where.id = 'where';
   const whereLab = el('label', 'lab', 'Filter on'); whereLab.htmlFor = 'where';
@@ -207,17 +209,20 @@ async function build() {
   const ml = vu('Master left'), mr = vu('Master right'); meters.push(ml, mr);
   const mm = el('div', 'pair'); mm.append(ml.node, mr.node);
   const mHead = el('div', 'head'); mHead.append(el('h2', 'dymo', 'Master'), armButton('master', 'the master'));
-  master.append(mHead, row(mm,
+  // The meters live in the bridge, above everything else on that side
+  const bridge = el('div', 'bridge'); bridge.append(mm, el('div', 'plate', 'DanskDubber'));
+  master.append(mHead, row(
     knob(desk, 'master.comp', { label: 'Squeeze', name: 'Master compressor', colour: BLUE, size: 'mid', format: pct }),
     knob(desk, 'master.drive', { label: 'Tape', name: 'Master tape drive', colour: RED, size: 'mid', format: pct }),
     knob(desk, 'master.fader', { label: 'Volume', name: 'Master volume', colour: CREAM, size: 'large', format: pct })));
-  rack.append(big, phaser, echo, spring, master);
+  rack.append(bridge, big, phaser, echo, spring, master);
   main.append(strips, rack);
   const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); const keysB = button('Keys', '?', 'small'); keysB.addEventListener('click', keysDialog);
   ver.append(load01, `Version ${__VERSION__}`); ver.append(keysB);
   foot.append(status, ver);
   const panel = movesPanel(view, (i) => clearMoves([i]));
-  app.replaceChildren(top, line.node, bar2, main, foot, panel.node);
+  const body = el('div', 'console'); body.append(main, el('div', 'armrest'));
+  app.replaceChildren(top, line.node, bar2, body, foot, panel.node);
 
   // Passes: what each recording changed, for undo and redo
   let done: Pass[] = [], undone: Pass[] = [];

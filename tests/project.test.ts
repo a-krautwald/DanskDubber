@@ -35,6 +35,11 @@ test('projects are checked, and positions follow the sample rate', () => {
   assert.throws(() => parseProject('{"app":"DanskDubber","format":99}', FS), /newer/); assert.throws(() => parseProject('{}', FS), /not a DanskDubber/);
 });
 
+test('projects from before the Big Knob was corrected keep their sound', () => {
+  const make = (format: number) => parseProject(JSON.stringify({ app: 'DanskDubber', format, rate: FS, controls: { 'knob.step': 11 }, moves: { 'knob.step': { t: [1, 2, 3, 4], v: [4, 7, 8, 9] } } }), FS);
+  assert.equal(make(1).controls['knob.step'], 10); assert.deepEqual(make(1).moves['knob.step'].v, [4, 7, 7, 8]); assert.deepEqual(make(2).moves['knob.step'].v, [4, 7, 8, 9]);
+});
+
 test('the export plays the moves, lets the echo ring out and then stops', () => {
   const { L } = all(job({ lanes: [[ix('ch0.mute'), { t: [FS], v: [1] }], [ix('ch0.echoThrow'), { t: [1.5 * FS], v: [1] }]] }));
   assert.ok(rms(L, 0.2, 0.9) > 0.1); assert.ok(rms(L, 1.1, 1.4) < 0.01); assert.ok(rms(L, 2.2, 2.6) > 0.02);

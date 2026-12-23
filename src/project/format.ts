@@ -1,7 +1,9 @@
 import type { Moves } from '../engine/automation.ts';
 import { CHANNELS, PARAMS, PARAM_INDEX } from '../engine/params.ts';
 
-export const FORMAT = 1;
+export const FORMAT = 2;
+/** Format 1 had twelve positions on the Big Knob. Each goes to the nearest one the real filter has. */
+const STEP_1_TO_2 = [0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10];
 export interface StemRef { channel: number; file: string; original: string }
 export interface Project {
   app: 'DanskDubber'; format: number; version: string; name: string;
@@ -22,13 +24,14 @@ export function parseProject(text: string, rate: number): Project {
   try { p = JSON.parse(text) as Partial<Project>; } catch { throw new Error('The project file is damaged.'); }
   if (!p || p.app !== 'DanskDubber') throw new Error('This is not a DanskDubber project.');
   if (typeof p.format !== 'number' || p.format > FORMAT) throw new Error('This project was made with a newer DanskDubber. Reload the page to get the latest version.');
+  const old = p.format < 2, step = (id: string, v: unknown) => old && id === 'knob.step' && typeof v === 'number' ? STEP_1_TO_2[Math.min(11, Math.max(0, Math.round(v)))] ?? 0 : v;
   const k = rate / num(p.rate, 8000, 384000, rate), time = (x: unknown) => Math.round(num(x, 0, 1e12, 0) * k);
   const controls: Project['controls'] = {}, moves: Project['moves'] = {};
-  for (const [id, v] of Object.entries(p.controls ?? {})) { const d = PARAMS[PARAM_INDEX.get(id) ?? -1]; if (d) controls[id] = num(v, d.min, d.max, d.def); }
+  for (const [id, v] of Object.entries(p.controls ?? {})) { const d = PARAMS[PARAM_INDEX.get(id) ?? -1]; if (d) controls[id] = num(step(id, v), d.min, d.max, d.def); }
   for (const [id, m] of Object.entries(p.moves ?? {})) {
     const d = PARAMS[PARAM_INDEX.get(id) ?? -1];
     if (!d || !Array.isArray(m?.t) || !Array.isArray(m?.v) || m.t.length !== m.v.length) continue;
-    const pairs = m.t.map((t, i) => [time(t), num(m.v[i], d.min, d.max, d.def)] as const).sort((a, b) => a[0] - b[0]);
+    const pairs = m.t.map((t, i) => [time(t), num(step(id, m.v[i]), d.min, d.max, d.def)] as const).sort((a, b) => a[0] - b[0]);
     moves[id] = { t: pairs.map((x) => x[0]), v: pairs.map((x) => x[1]) };
   }
   const s = p.section, from = time(s?.from), to = time(s?.to);

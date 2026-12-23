@@ -53,7 +53,7 @@ p('spring.level', 0, 1, 0.75);
 p('spring.mute', 0, 1, 0, 2);
 p('spring.toEcho', 0, 1, 0);
 p('spring.kick', 0, 1, 0, 0);
-p('knob.step', 0, 11, 0, 0);
+p('knob.step', 0, 10, 0, 0);
 p('knob.res', 0, 1, 0.35, 20);
 p('knob.assign', 0, CHANNELS + 1, CHANNELS, 0); // channels, then master, then echo return
 p('phaser.on', 0, 1, 0, 12);
@@ -83,5 +83,5 @@ export function faderGain(x: number): number {
   return Math.pow(10, db / 20) * Math.min(1, x * 40);
 }
 
-/** Big Knob corner frequencies in Hz. Position 0 is "out". */
-export const KNOB_STEPS = [0, 70, 100, 150, 250, 500, 1000, 1500, 2000, 3000, 5000, 7500];
+/** Big Knob corner frequencies in Hz, as marked on the filter in King Tubby's desk. Position 0 is "out". */
+export const KNOB_STEPS = [0, 70, 100, 150, 200, 500, 1000, 2000, 3000, 5000, 7500];

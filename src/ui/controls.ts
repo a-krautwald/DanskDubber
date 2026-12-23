@@ -56,9 +56,12 @@ function slider(desk: Desk, id: string, o: Opts, body: HTMLElement, travel: () =
 export function knob(desk: Desk, id: string, o: Opts): HTMLElement {
   const w = el('div', `knob ${o.size ?? ''}`), cap = el('div', 'cap'), dial = el('div', 'dial'), read = el('output', 'read');
   if (o.colour) w.style.setProperty('--cap', o.colour);
-  dial.append(cap);
+  const sweep = o.steps ? 120 : 140;
+  // Skirt and pointer turn; the metal top and the printed ticks stay put, so the light does too.
+  if (!o.steps) dial.append(el('div', 'ring'));
+  dial.append(cap, el('div', 'top'));
   w.append(dial, el('span', 'lab', o.label), read);
-  slider(desk, id, o, dial, () => o.steps ? 260 : 170, (n, v) => { cap.style.rotate = `${-140 + 280 * n}deg`; read.textContent = o.format(v); });
+  slider(desk, id, o, dial, () => o.steps ? 260 : 170, (n, v) => { cap.style.rotate = `${-sweep + 2 * sweep * n}deg`; read.textContent = o.format(v); });
   return w;
 }
 
@@ -102,7 +105,7 @@ export function momentary(desk: Desk, id: string, text: string, name: string, ke
 export function vu(name: string): { node: HTMLElement; feed: (peak: number) => void; tick: () => void } {
   const node = el('div', 'vu');
   node.setAttribute('role', 'img'); node.setAttribute('aria-label', `${name} level meter`);
-  node.innerHTML = `<svg viewBox="0 0 100 52" aria-hidden="true"><path class="arc" d="M12 34 A54 54 0 0 1 70 20.5"/><path class="hot" d="M70 20.5 A54 54 0 0 1 88 34"/>
+  node.innerHTML = `<svg viewBox="0 0 100 50" aria-hidden="true"><path class="arc" d="M12 34 A54 54 0 0 1 70 20.5"/><path class="hot" d="M70 20.5 A54 54 0 0 1 88 34"/>
   <g class="ticks">${[-20, -10, -5, -3, 0, 3].map((d, i) => { const a = (-44 + [0, 24, 42, 52, 66, 88][i]) * Math.PI / 180, x = 50 + 56 * Math.sin(a), y = 72 - 56 * Math.cos(a), x2 = 50 + 61 * Math.sin(a), y2 = 72 - 61 * Math.cos(a); return `<line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}"/><text x="${50 + 65 * Math.sin(a)}" y="${74 - 65 * Math.cos(a)}">${Math.abs(d)}</text>`; }).join('')}</g>
   <line class="needle" x1="50" y1="72" x2="50" y2="18"/></svg>`;
   const needle = node.querySelector<SVGLineElement>('.needle')!;
