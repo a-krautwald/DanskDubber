@@ -81,3 +81,13 @@ test('runs comfortably faster than real time with the test loop', () => {
   e.playing = true; const t = performance.now(); run(e, 10); const x = 10000 / (performance.now() - t);
   console.log(`speed: ${x.toFixed(1)}x real time`); assert.ok(x > 2);
 });
+
+test('tape wobble bends the pitch smoothly, without grain', () => {
+  // Remove the tone and its slow wobble; what is left is grit. Measured on sample-to-sample curvature.
+  const curve = (wow: number) => {
+    const e = new TapeEcho(FS), w = 2 * Math.PI * 1000 / FS; let a = 0, b = 0, s = 0;
+    for (let i = 0; i < FS * 3; i++) { const y = e.tick(0.05 * Math.sin(w * i), 400, 0, wow); if (i > FS * 2) s += (y - 2 * Math.cos(w) * b + a) ** 2; a = b; b = y; }
+    return Math.sqrt(s / FS);
+  };
+  assert.ok(curve(0.3) < 5e-5, `grit ${curve(0.3)}`);
+});

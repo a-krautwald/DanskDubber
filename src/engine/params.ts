@@ -31,7 +31,7 @@ for (let c = 0; c < CHANNELS; c++) {
 p('echo.time', 60, 1500, 625, 0); // glides like tape inside the echo itself
 p('echo.feedback', 0, 1.2, 0.5);
 p('echo.push', 0, 1, 0, 20);
-p('echo.tone', 800, 8000, 3200, 20);
+p('echo.tone', 800, 10000, 4500, 20);
 p('echo.wow', 0, 1, 0.3, 50);
 p('echo.level', 0, 1, 0.75);
 p('echo.mute', 0, 1, 0, 2);

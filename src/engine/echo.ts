@@ -1,4 +1,4 @@
-import { Noise, OnePole, Svf, TINY } from './dsp.ts';
+import { Noise, OnePole, SoftClip, Svf, TINY } from './dsp.ts';
 
 const BIAS = Math.tanh(0.12);
 
@@ -10,7 +10,9 @@ export class TapeEcho {
   private delay: number; // samples, glides towards the target
   private phase1 = 0; private phase2 = 0;
   private noise = new Noise(77123);
-  private drift = new OnePole();
+  // Three filters in a row: the drift must be slow and perfectly smooth. Any leftover jitter is heard as grain.
+  private drift = [new OnePole(), new OnePole(), new OnePole()];
+  private clip = new SoftClip(0.12);
   private hp = new Svf();
   private lp1 = new OnePole(); private lp2 = new OnePole();
   private last = 0;
@@ -24,9 +26,9 @@ export class TapeEcho {
     this.mask = n - 1;
     this.delay = fs * 0.625;
     this.glide = 1 - Math.exp(-1 / (0.12 * fs));
-    this.drift.set(1.5, fs);
+    for (const d of this.drift) d.set(1.5, fs);
     this.hp.set(130, 0.7, fs);
-    this.tone(3200);
+    this.tone(4500);
   }
   tone(hz: number) { this.lp1.set(hz * 1.3, this.fs); this.lp2.set(hz * 1.9, this.fs); }
 
@@ -39,8 +41,9 @@ export class TapeEcho {
 
     this.phase1 += 0.63 / fs; if (this.phase1 > 1) this.phase1 -= 1;
     this.phase2 += 6.1 / fs; if (this.phase2 > 1) this.phase2 -= 1;
+    let drift = this.noise.next(); for (const p of this.drift) drift = p.lp(drift);
     const wobble = wow * fs * (0.0022 * Math.sin(2 * Math.PI * this.phase1)
-      + 0.00009 * Math.sin(2 * Math.PI * this.phase2) + 0.06 * this.drift.lp(this.noise.next()));
+      + 0.00009 * Math.sin(2 * Math.PI * this.phase2) + 0.1 * drift);
 
     let d = this.delay + wobble;
     if (d < 8) d = 8; else if (d > this.mask - 8) d = this.mask - 8;
@@ -52,10 +55,10 @@ export class TapeEcho {
     this.hp.tick(x + out * feedback + TINY * this.noise.next());
     const v = this.hp.high * 1.15;
     // Slightly lopsided, like tape bias: adds a little second harmonic.
-    b[this.w] = (Math.tanh(v + 0.12) - BIAS) / 1.15;
+    b[this.w] = (this.clip.tick(v + 0.12) - BIAS) / 1.15;
     this.w = (this.w + 1) & m;
     return (this.last = out);
   }
   get output() { return this.last; }
-  clear() { this.buf.fill(0); this.hp.reset(); this.lp1.reset(); this.lp2.reset(); this.last = 0; }
+  clear() { this.buf.fill(0); this.hp.reset(); this.clip.reset(); this.lp1.reset(); this.lp2.reset(); this.last = 0; }
 }

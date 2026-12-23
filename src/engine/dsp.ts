@@ -73,5 +73,21 @@ export class Biquad {
   reset() { this.z1 = this.z2 = 0; }
 }
 
+const logCosh = (x: number) => { const a = Math.abs(x); return a + Math.log1p(Math.exp(-2 * a)) - Math.LN2; };
+
+/** tanh saturation that averages between samples, so its overtones do not fold back as gritty false notes. */
+export class SoftClip {
+  private x = 0; private f = 0; private rest: number;
+  /** rest: the input level at silence. Starting anywhere else would print a click. */
+  constructor(rest = 0) { this.rest = rest; this.reset(); }
+  tick(x: number): number {
+    const f = logCosh(x), d = x - this.x;
+    const y = Math.abs(d) > 1e-4 ? (f - this.f) / d : Math.tanh((x + this.x) * 0.5);
+    this.x = x; this.f = f;
+    return y;
+  }
+  reset() { this.x = this.rest; this.f = logCosh(this.rest); }
+}
+
 /** Keeps idle feedback loops away from very slow denormal numbers. */
 export const TINY = 1e-12;

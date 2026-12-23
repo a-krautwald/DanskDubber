@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, and sweep the mix with a big stepped high-pass filter.
 
-**Status: 0.1.0, sound prototype.** Automation overdubbing, saving projects and MP3 export come next.
+**Status: 0.1.1, sound prototype.** Automation overdubbing, saving projects and MP3 export come next.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
