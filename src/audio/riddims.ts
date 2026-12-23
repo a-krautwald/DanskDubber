@@ -176,6 +176,13 @@ class HeavyBand extends Band {
   clang(b: Float32Array, at: number, g: number, f = 310) { const h = new OnePole(); h.set(400, this.fs); this.add(b, at, 0.7, g, (t) => h.hp(Math.sin(TAU * f * t + 3.1 * Math.exp(-t * 9) * Math.sin(TAU * f * 2.76 * t)) + 0.6 * Math.sin(TAU * f * 5.4 * t) * Math.exp(-t * 12)) * Math.exp(-t * 8)); }
   /** Two-tone alarm. */
   alarm(b: Float32Array, at: number, lo: number, hi: number, secs: number, g: number, rate: number) { const o = new Osc(), l = new OnePole(); l.set(3000, this.fs); this.add(b, at, secs, g, (t) => l.lp(o.pulse(hz((t * rate) % 1 < 0.5 ? hi : lo) / this.fs, 0.5)) * Math.min(1, t * 200) * Math.min(1, (secs - t) * 40)); }
+  /** Hand drum: open tone in the middle of the skin, slap at the edge. */
+  palm(b: Float32Array, at: number, g: number, slap: boolean, f = 98) { if (!slap) return this.drum(b, at, g, { f, bend: 0.5, fall: 34, decay: 9, click: 0.12 }); const l = new Svf(); l.set(1250, 1.8, this.fs); this.add(b, at, 0.16, g, (t) => { l.tick(this.noise.next()); return (l.low * 0.8 + Math.sin(TAU * f * 3.4 * t) * 0.55) * Math.exp(-t * 42); }); }
+  /** A stick dragged over a notched gourd. */
+  guiro(b: Float32Array, at: number, secs: number, g: number) { const l = new Svf(), h = new OnePole(); l.set(3300, 3, this.fs); h.set(1200, this.fs); this.add(b, at, secs, g, (t) => { const k = t / secs, p = (t * (62 + 50 * k)) % 1; l.tick(this.noise.next() * Math.exp(-p * 7)); return h.hp(l.low) * Math.min(1, t * 60) * (0.45 + 0.55 * k) * Math.min(1, (secs - t) * 60); }); }
+  block(b: Float32Array, at: number, g: number, f: number) { this.add(b, at, 0.12, g, (t) => (Math.sin(TAU * f * t) + 0.45 * Math.sin(TAU * f * 2.42 * t)) * Math.exp(-t * 60)); }
+  strum(b: Float32Array, at: number, notes: readonly number[], secs: number, g: number, o: { bright: number; ring: number; pick?: number }, gap = 0.014) { notes.forEach((n, k) => this.pluck(b, at + Math.round(k * gap * this.fs), n, secs, g * this.human(0.9), o)); }
+  chime(b: Float32Array, at: number, note: number, g: number) { const f = hz(note); this.add(b, at, 1.6, g, (t) => (Math.sin(TAU * f * t + 1.4 * Math.exp(-t * 7) * Math.sin(TAU * f * 3.5 * t)) + 0.3 * Math.sin(TAU * f * 2.01 * t)) * Math.exp(-t * 3.6) * Math.min(1, t * 900)); }
   crash(b: Float32Array, at: number, g: number) { this.hat(b, at, g, 2.8, 0.55); }
   /** Make room for the kick on every beat: this is what makes it pump. */
   duck(b: Float32Array, amount: number, back = 13) { const beat = this.step * 4; for (let i = 0; i < b.length; i++) { const t = (i % beat) / this.fs; b[i] *= 1 - amount * Math.exp(-t * back) * Math.min(1, t * 300 + 0.6); } return b; }
@@ -350,8 +357,8 @@ function* steppers(fs: number): Generator<Float32Array> {
 }
 
 // ---------------------------------------------------------------- Heavyweight steppers, one: brass and pressure
-function* shaker(fs: number): Generator<Float32Array> {
-  const B = new HeavyBand(fs, 148, 32, 0, 1481), bars = [...Array(32).keys()];
+function* shaker(fs: number, bpm: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, bpm, 32, 0, 1481), bars = [...Array(32).keys()];
   const form = bars.map((b) => [0, 0, 1, 2, 0, 0, 1, 0][b >> 2]), root = [29, 37, 39]; // Fm Db Eb
   const chord = [[60, 65, 68], [61, 65, 68], [58, 63, 67]];
   const kick = B.track(), sn = B.track(), hh = B.track();
@@ -379,13 +386,13 @@ function* shaker(fs: number): Generator<Float32Array> {
   yield B.finish(br, 0.44);
 
   const fx = B.track();
-  for (const b of bars) { if (b % 8 === 3) B.alarm(fx, B.at(b, 0), 72, 77, B.secs(15), 0.55, 148 / 60); if (b % 4 === 1) B.clang(fx, B.at(b, 10), 0.8); if (b % 8 === 6) for (const [s, f] of [[8, 240], [10, 200], [11, 200], [13, 150], [14, 110]]) B.drum(fx, B.at(b, s), 0.8, { f, bend: 2.2, fall: 16, decay: 9 }); }
+  for (const b of bars) { if (b % 8 === 3) B.alarm(fx, B.at(b, 0), 72, 77, B.secs(15), 0.55, bpm / 60); if (b % 4 === 1) B.clang(fx, B.at(b, 10), 0.8); if (b % 8 === 6) for (const [s, f] of [[8, 240], [10, 200], [11, 200], [13, 150], [14, 110]]) B.drum(fx, B.at(b, s), 0.8, { f, bend: 2.2, fall: 16, decay: 9 }); }
   yield B.finish(fx, 0.4);
 }
 
 // ---------------------------------------------------------------- Two: dark, minimal, wobbling
-function* chamber(fs: number): Generator<Float32Array> {
-  const B = new HeavyBand(fs, 142, 32, 0, 1422), bars = [...Array(32).keys()], beat = 142 / 60;
+function* chamber(fs: number, bpm: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, bpm, 32, 0, 1422), bars = [...Array(32).keys()], beat = bpm / 60;
   const form = bars.map((b) => [0, 0, 0, 1, 0, 0, 2, 1][b >> 2]), root = [38, 34, 31]; // Dm Bb Gm
   const chord = [[62, 65, 69], [62, 65, 70], [62, 67, 70]];
   const kick = B.track(), sn = B.track(), pc = B.track();
@@ -420,8 +427,8 @@ function* chamber(fs: number): Generator<Float32Array> {
 }
 
 // ---------------------------------------------------------------- Three: marching, melodic, relentless
-function* marching(fs: number): Generator<Float32Array> {
-  const B = new HeavyBand(fs, 150, 32, 0, 1503), bars = [...Array(32).keys()];
+function* marching(fs: number, bpm: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, bpm, 32, 0, 1503), bars = [...Array(32).keys()];
   const form = bars.map((b) => [0, 1, 2, 0, 0, 1, 2, 3, 1, 2, 0, 0, 1, 2, 3, 0][b >> 1]), root = [31, 39, 41, 38]; // Gm Eb F Dm
   const chord = [[62, 67, 70], [63, 67, 70], [60, 65, 69], [62, 65, 69]];
   const kick = B.track(), sn = B.track(), hh = B.track();
@@ -450,6 +457,127 @@ function* marching(fs: number): Generator<Float32Array> {
   yield B.finish(ch, 0.22);
 }
 
+type Tune = readonly (readonly [bar: number, step: number, note: number, len: number])[];
+
+// ---------------------------------------------------------------- Acoustic roots steppers: nylon guitar and hand percussion
+function* sierra(fs: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, 130, 32, 0, 1301), bars = [...Array(32).keys()];
+  const form = bars.map((b) => (b >> 3 === 2 ? [4, 0, 2, 3] : [0, 1, 2, 3])[(b >> 1) % 4]), root = [33, 31, 29, 28, 38]; // Am G F E Dm
+  const gtr = [[57, 60, 64, 69], [55, 59, 62, 67], [53, 57, 60, 65], [52, 56, 59, 64], [50, 57, 62, 65]], keys = [[60, 64, 69], [59, 62, 67], [60, 65, 69], [59, 64, 68], [62, 65, 69]];
+  const kick = B.track(), rim = B.track(), hand = B.track(), wood = B.track();
+  for (const b of bars) {
+    B.hits(b % 16 === 15 ? 'X...X...X.......' : 'X...X...X...X...', (s, g) => B.drum(kick, B.at(b, s), g, { f: 47, bend: 2.2, fall: 38, decay: 9.5, click: 0.16 }));
+    B.hits(b % 8 === 7 ? '........X..x.xXx' : '........X.......', (s, g) => { B.rim(rim, B.at(b, s), g, 1650); B.snare(rim, B.at(b, s), 0.45 * g, { f: 190, tone: 0.5, snap: 0.6, decay: 17, hp: 1600 }); });
+    B.hits(['X..o..X...x.X.o.', 'X..o..X.o.x.X.xx'][b % 2], (s, g) => B.palm(hand, B.at(b, s), B.human(g), s === 6 || s === 12 || s === 15, s === 10 ? 124 : 98)); // open, slap, open, slap
+    B.hits('..o...o.o.o...oo', (s, g) => B.palm(hand, B.at(b, s), B.human(g), s % 4 === 2, 150));
+    B.guiro(wood, B.at(b, 4), B.secs(1.7), 0.8); B.guiro(wood, B.at(b, 12), B.secs(1.7), 0.7); B.guiro(wood, B.at(b, 14), B.secs(0.8), 0.4);
+    B.hits(b % 4 === 3 ? 'x..x..x...x.x...' : 'x..x..x.........', (s, g) => B.block(wood, B.at(b, s), 0.6 * g, s % 6 === 0 ? 860 : 1120));
+  }
+  yield B.finish(kick, 0.74); yield B.finish(rim, 0.46); yield B.finish(hand, 0.46); yield B.finish(wood, 0.26);
+
+  const bass = B.track(); // even, patient notes, and air after them
+  for (const b of bars) { const n = root[form[b]]; for (const [s, iv, l] of (b % 2 ? [[0, 0, 1.6], [2, 0, 1.6], [4, 0, 1.6], [6, 0, 1.6], [12, 7, 1.6], [14, 7, 1.6]] : [[0, 0, 1.6], [2, 0, 1.6], [4, 0, 1.6], [6, 0, 1.6], [10, 7, 1.6], [12, 12, 3]])) B.bass(bass, B.at(b, s), n + iv, B.secs(l), 1, { edge: 0.42, drive: 1.5 }); }
+  yield B.finish(B.duck(bass, 0.45), 0.46);
+
+  const sk = B.track();
+  for (const b of bars) for (const s of [4, 12]) { B.piano(sk, B.at(b, s), keys[form[b]], 0.22, 0.6); B.chop(sk, B.at(b, s), keys[form[b]].map((n) => n + 12), 0.1, 0.8); }
+  yield B.finish(sk, 0.38);
+
+  const g = B.track(), nylon = { bright: 2900, ring: 1.5, pick: 0.24 };
+  for (const b of bars) {
+    const c = gtr[form[b]];
+    if (b % 8 === 7) { [64, 65, 68, 71, 72, 71, 68, 65, 64, 62, 60, 59, 56].forEach((n, i) => B.pluck(g, B.at(b, i), n, 0.7, i % 4 ? 0.8 : 1, nylon)); continue; } // the run home
+    if (b % 4 === 0) { B.strum(g, B.at(b, 0), c, 1.4, 0.6, nylon, 0.02); for (const [s, v] of [[6, 0.3], [7, 0.35], [8, 0.55]]) B.strum(g, B.at(b, s), s === 7 ? [...c].reverse() : c, 0.8, v, nylon, 0.006); }
+    [[0, 0], [2, 2], [3, 3], [5, 1], [6, 2], [8, 3], [10, 2], [11, 1], [13, 2], [14, 3]].forEach(([s, k]) => { if (b % 4 || s > 8) B.pluck(g, B.at(b, s), c[k] + (b % 2 && k === 3 ? 12 : 0), 1, B.human(s ? 0.7 : 0.95), nylon); });
+  }
+  B.finish(g, 1.7); for (let i = 0; i < g.length; i++) g[i] = Math.tanh(g[i]); // evens out the picking
+  yield B.finish(g, 0.46);
+
+  const mel = B.track(); // sits out the first eight bars
+  for (const [b, s, n, l] of [[8, 0, 76, 5.5], [8, 6, 74, 1.7], [8, 8, 72, 7], [9, 0, 69, 11], [10, 0, 71, 5.5], [10, 6, 72, 1.7], [10, 8, 74, 7], [11, 0, 71, 11], [12, 0, 72, 5.5], [12, 6, 71, 1.7], [12, 8, 69, 7], [13, 0, 65, 11], [14, 0, 68, 5.5], [14, 6, 71, 1.7], [14, 8, 76, 14],
+    [18, 0, 72, 3], [18, 4, 74, 3], [18, 8, 76, 14], [22, 0, 71, 3], [22, 4, 72, 3], [22, 8, 71, 14],
+    [24, 0, 81, 5.5], [24, 6, 79, 1.7], [24, 8, 76, 7], [25, 0, 72, 11], [26, 0, 79, 5.5], [26, 6, 76, 1.7], [26, 8, 74, 7], [27, 0, 71, 11], [28, 0, 77, 5.5], [28, 6, 76, 1.7], [28, 8, 72, 7], [29, 0, 69, 11], [30, 0, 76, 5.5], [30, 6, 77, 1.7], [30, 8, 80, 7], [31, 0, 76, 13]] as Tune) B.reed(mel, B.at(b, s), n, B.secs(l), 1);
+  yield B.finish(mel, 0.36);
+}
+
+// ---------------------------------------------------------------- Sound-system steppers: one bass line, round and round
+function* temple(fs: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, 124, 32, 0.05, 1241), bars = [...Array(32).keys()];
+  const form = bars.map((b) => (b % 8 >= 6 ? 1 : 0)), chord = [[64, 67, 71], [64, 69, 72]]; // Em, Am
+  const kick = B.track(), sn = B.track(), hh = B.track();
+  for (const b of bars) {
+    B.hits('X...X...X...X...', (s, g) => B.hardKick(kick, B.at(b, s), g, { f: 45, drive: 1.7, decay: 8 }));
+    B.hits(b % 8 === 7 ? '........X..x..xx' : b % 4 === 3 ? '........X.....o.' : '........X.......', (s, g) => { B.snare(sn, B.at(b, s), g, { f: 182, tone: 0.7, snap: 0.75, decay: 12, hp: 1000 }); B.rim(sn, B.at(b, s), 0.4 * g, 1500); });
+    B.hits('..X...X...X...X.', (s, g) => B.hat(hh, B.at(b, s), g, 15)); B.hits('x.ox.ox.x.ox.oxo', (s, g) => B.shaker(hh, B.at(b, s), 0.9 * B.human(g)));
+  }
+  yield B.finish(kick, 0.76); yield B.finish(sn, 0.48); yield B.finish(hh, 0.18);
+
+  const bass = B.track();
+  for (let b = 0; b < 32; b += 2) for (const [s, iv, l] of [[0, 0, 3.4], [4, 0, 1.6], [6, 0, 1.6], [8, 3, 3.4], [12, 5, 1.6], [14, 3, 1.6], [16, 0, 6], [24, 7, 3.4], [28, 5, 1.6], [30, 3, 1.6]]) { const n = 28 + (form[b] ? 5 : 0) + iv; B.sub(bass, B.at(b, s), n, B.secs(l), 0.8); B.bass(bass, B.at(b, s), n, B.secs(l), 0.35, { edge: 0.8, drive: 2 }); }
+  yield B.finish(B.duck(bass, 0.6), 0.48);
+
+  const sk = B.track(), bub = B.track();
+  for (const b of bars) {
+    for (const s of [4, 12]) { B.piano(sk, B.at(b, s), chord[form[b]], 0.2, 0.7); B.stab(sk, B.at(b, s), chord[form[b]].map((n) => n + 12), 0.14, 0.8, 3600, 24); }
+    for (const s of [2, 3, 6, 10, 11, 14]) B.organ(bub, B.at(b, s), chord[form[b]].map((n) => n - 12), 0.085, s % 4 === 3 ? 0.6 : 1);
+  }
+  yield B.finish(sk, 0.38); yield B.finish(bub, 0.24);
+
+  const mel = B.track(), call: Tune = [[0, 0, 71, 5.5], [0, 6, 72, 1.7], [0, 8, 71, 7], [1, 0, 67, 3.5], [1, 4, 66, 3.5], [1, 8, 64, 7], [4, 0, 71, 3.5], [4, 4, 75, 3.5], [4, 8, 76, 7], [5, 0, 72, 3.5], [5, 4, 71, 11], [6, 0, 69, 5.5], [6, 6, 72, 1.7], [6, 8, 76, 7], [7, 0, 72, 3.5], [7, 4, 69, 8]], reply: Tune = [[0, 0, 76, 5.5], [0, 6, 78, 1.7], [0, 8, 79, 7], [1, 0, 78, 3.5], [1, 4, 75, 3.5], [1, 8, 76, 7], [3, 8, 71, 1.7], [3, 10, 72, 1.7], [3, 12, 75, 3.5], [4, 0, 76, 12], [6, 0, 81, 5.5], [6, 6, 79, 1.7], [6, 8, 76, 7], [7, 0, 72, 3.5], [7, 4, 69, 8]];
+  for (const [from, t] of [[0, call], [8, call], [16, reply], [24, call]] as const) for (const [b, s, n, l] of t) B.reed(mel, B.at(from + b, s), n, B.secs(l), 1);
+  yield B.finish(mel, 0.36);
+
+  const tom = B.track(); // heartbeat drum, and falling toms to throw
+  for (const b of bars) {
+    B.hits('X..X....X..X....', (s, g) => B.drum(tom, B.at(b, s), 0.5 * (s % 8 ? 0.6 : 1) * g, { f: 74, bend: 0.6, fall: 25, decay: 8 })); if (b % 2) B.hits('.....x.x....o.xx', (s, g) => B.palm(tom, B.at(b, s), 0.5 * B.human(g), true, 170));
+    if (b % 8 === 3) for (const [s, f] of [[8, 260], [11, 205], [14, 150]]) B.drum(tom, B.at(b, s), 0.9, { f, bend: 3, fall: 11, decay: 7 });
+  }
+  yield B.finish(tom, 0.44);
+}
+
+// ---------------------------------------------------------------- Melodic digital steppers: plucked strings over a growling bass
+function* lantern(fs: number): Generator<Float32Array> {
+  const B = new HeavyBand(fs, 128, 32, 0, 1282), bars = [...Array(32).keys()], beat = 128 / 60;
+  const form = bars.map((b) => [0, 1, 0, 2][(b >> 1) % 4]), root = [38, 34, 36], chord = [[62, 65, 69], [62, 65, 70], [60, 64, 67]]; // Dm Bb C
+  const kick = B.track(), sn = B.track(), hh = B.track();
+  for (const b of bars) {
+    B.hits(b % 16 === 15 ? 'X...X...........' : 'X...X...X...X...', (s, g) => B.hardKick(kick, B.at(b, s), g, { f: 48, drive: 2.2, decay: 9.5 }));
+    B.hits(b % 8 === 7 ? '........X...x.xx' : '........X.......', (s, g) => { for (const late of [0, 0.011, 0.021]) B.snare(sn, B.at(b, s) + Math.round(late * fs), 0.6 * g, { f: 230, tone: 0.3, snap: 1, decay: late ? 17 : 60, hp: 1300 }); }); // a clap
+    B.hits('..X...X...X...X.', (s, g) => B.hat(hh, B.at(b, s), g, 18)); B.hits(['x.oox.oxx.oox.oo', 'x.oox.oxx.ooxoxo'][b % 2], (s, g) => B.hat(hh, B.at(b, s), 0.4 * B.human(g), 80));
+  }
+  yield B.finish(kick, 0.76); yield B.finish(sn, 0.44); yield B.finish(hh, 0.19);
+
+  const sub = B.track(), wob = B.track();
+  for (let b = 0; b < 32; b += 2) [[0, 0, 5.5], [6, 0, 1.6], [8, 0, 3.4], [12, 7, 3.4], [16, 0, 5.5], [22, 0, 1.6], [24, 7, 1.6], [26, 5, 1.6], [28, form[b] ? 4 : 3, 3.4]].forEach(([s, iv, l], i) => { const n = root[form[b]] + iv; B.sub(sub, B.at(b, s), n, B.secs(l), 1); if (b % 16 >= 4) B.grit(wob, B.at(b, s), n + 12, B.secs(l), 1, { cut: 210, open: 1700, drive: 2.6, res: 2.2, wob: beat * [1.5, 2, 3, 1.5, 1, 2, 3, 3, 1.5][i] }); });
+  yield B.finish(B.duck(sub, 0.7), 0.46); yield B.finish(B.duck(wob, 0.5), 0.32);
+
+  const sk = B.track();
+  for (const b of bars) for (const s of [4, 12]) B.stab(sk, B.at(b, s), chord[form[b]].map((n) => n + 12), 0.18, 1, 4600, 20);
+  yield B.finish(sk, 0.36);
+
+  const ko = B.track(), string = { bright: 7500, ring: 1.3, pick: 0.1 };
+  const riff: Tune = [[0, 0, 74, 0], [0, 3, 77, 0], [0, 6, 76, 0], [0, 8, 74, 0], [0, 11, 69, 0], [0, 14, 70, 0], [1, 0, 69, 0], [1, 6, 65, 0], [1, 8, 69, 0], [1, 12, 70, 0], [1, 14, 69, 0]], up: Tune = [[0, 0, 81, 0], [0, 3, 82, 0], [0, 6, 81, 0], [0, 8, 77, 0], [0, 11, 76, 0], [0, 14, 77, 0], [1, 0, 74, 0], [1, 6, 76, 0], [1, 8, 77, 0], [1, 11, 76, 0], [1, 14, 74, 0]], cad: Tune = [[0, 0, 72, 0], [0, 3, 76, 0], [0, 6, 79, 0], [0, 8, 76, 0], [0, 11, 72, 0], [0, 14, 74, 0], [1, 0, 76, 0], [1, 6, 72, 0], [1, 8, 67, 0], [1, 12, 72, 0]];
+  for (let b = 0; b < 32; b += 2) for (const [bb, s, n] of form[b] === 2 ? cad : b % 16 >= 8 ? up : riff) { B.pluck(ko, B.at(b + bb, s), n, 1.3, s ? 0.8 : 1, string); if (s === 0 || s === 8) B.pluck(ko, B.at(b + bb, s), n - 12, 1.3, 0.5, string); }
+  B.finish(ko, 3); for (let i = 0; i < ko.length; i++) ko[i] = Math.tanh(ko[i]);
+  yield B.finish(ko, 0.4);
+
+  const air = B.track(); // long flute notes, and chimes far away
+  for (const [b, s, n, l] of [[8, 0, 81, 14], [9, 0, 77, 14], [10, 0, 74, 28], [12, 0, 81, 7], [12, 8, 82, 7], [13, 0, 81, 14], [14, 0, 79, 28], [20, 0, 77, 14], [21, 0, 76, 7], [21, 8, 74, 7], [22, 0, 72, 28], [24, 0, 86, 14], [25, 0, 81, 14], [26, 0, 82, 28], [28, 0, 81, 7], [28, 8, 77, 7], [29, 0, 74, 14], [30, 0, 76, 26]] as Tune) B.flute(air, B.at(b, s), n, B.secs(l), 0.8);
+  for (const b of bars) if (b % 4 === 2) chord[form[b]].forEach((n, i) => B.chime(air, B.at(b, 4 + i * 3), n + 24, 0.45));
+  yield B.finish(air, 0.34);
+}
+
+/** First published at these speeds in 1.6.0. No longer in the list, but dubs made on them still open. */
+export const RETIRED: readonly Riddim[] = [
+  { id: 'shaker-148', name: 'Foundation Shaker', style: 'Heavyweight steppers', bpm: 148, stems: ['Kick', 'Snare', 'Hats', 'Sub', 'Grind', 'Skank', 'Brass', 'Alarm'], echo: 1.5, render: (fs) => shaker(fs, 148),
+    mix: { 'ch1.echo': 0.12, 'ch1.spring': 0.18, 'ch2.pan': 0.1, 'ch5.echo': 0.28, 'ch5.pan': 0.12, 'ch6.echo': 0.32, 'ch6.spring': 0.3, 'ch7.echo': 0.4, 'ch7.spring': 0.35, 'ch7.pan': -0.2, 'echo.feedback': 0.62, 'echo.tone': 4800, 'echo.toSpring': 0.25, 'spring.decay': 0.72, 'phaser.assign': 2, 'phaser.rate': 0.1, 'siren.pitch': 760, 'siren.rate': 5.5, 'siren.sweep': 0, 'siren.depth': 0.75, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.42 } },
+  { id: 'chamber-142', name: 'Pressure Chamber', style: 'Dark steppers, wobble and acid', bpm: 142, stems: ['Kick', 'Snare', 'Percussion', 'Sub', 'Wobble', 'Skank', 'Acid', 'Iron and alarm'], echo: 1.5, render: (fs) => chamber(fs, 142),
+    mix: { 'ch1.spring': 0.28, 'ch1.echo': 0.1, 'ch2.pan': -0.12, 'ch5.echo': 0.35, 'ch5.pan': 0.2, 'ch6.echo': 0.22, 'ch6.pan': -0.2, 'ch7.echo': 0.45, 'ch7.spring': 0.45, 'echo.feedback': 0.66, 'echo.tone': 3600, 'echo.wow': 0.4, 'echo.toSpring': 0.3, 'spring.decay': 0.8, 'spring.tone': 0.5, 'phaser.assign': 6, 'phaser.on': 1, 'phaser.rate': 0.07, 'phaser.depth': 1, 'siren.pitch': 420, 'siren.rate': 9, 'siren.sweep': 3, 'siren.depth': 0.4, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.45 } },
+  { id: 'marching-150', name: 'Marching Lion', style: 'Militant steppers', bpm: 150, stems: ['Kick', 'March snare', 'Hats', 'Sub', 'Bass', 'Skank', 'Trumpets', 'Choir'], echo: 1.5, render: (fs) => marching(fs, 150),
+    mix: { 'ch1.spring': 0.14, 'ch2.pan': 0.12, 'ch5.echo': 0.22, 'ch5.pan': -0.15, 'ch6.echo': 0.36, 'ch6.spring': 0.32, 'ch7.spring': 0.35, 'echo.feedback': 0.58, 'echo.tone': 5000, 'spring.decay': 0.7, 'phaser.assign': 7, 'phaser.on': 1, 'phaser.rate': 0.09, 'phaser.depth': 0.9, 'siren.pitch': 980, 'siren.rate': 2.4, 'siren.sweep': 1, 'siren.depth': 0.9, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.38 } },
+];
+const [shaker148, chamber142, marching150] = RETIRED;
+
 export const RIDDIMS: readonly Riddim[] = [
   { id: 'one-drop', name: 'Yard One Drop', style: 'Roots, 1970s', bpm: LOOP_BPM, stems: LOOP_NAMES, echo: 0.75, render: function* (fs) { yield* renderTestLoop(fs); },
     mix: { 'ch1.spring': 0.1, 'ch4.echo': 0.18, 'ch4.spring': 0.2, 'ch6.spring': 0.2, 'ch7.echo': 0.35, 'ch7.spring': 0.25, 'ch2.pan': 0.2, 'ch4.pan': 0.3, 'ch5.pan': -0.35, 'ch6.pan': -0.15, 'master.comp': 0.3 } },
@@ -461,11 +589,14 @@ export const RIDDIMS: readonly Riddim[] = [
     mix: { 'ch1.spring': 0.1, 'ch2.pan': 0.15, 'ch4.echo': 0.15, 'ch4.pan': 0.2, 'ch5.echo': 0.3, 'ch5.pan': -0.35, 'ch6.echo': 0.3, 'ch7.echo': 0.35, 'ch7.spring': 0.3, 'echo.tone': 6500, 'echo.wow': 0.08, 'echo.feedback': 0.45, 'spring.tone': 0.75, 'phaser.assign': 4, 'siren.pitch': 900, 'siren.rate': 7, 'siren.sweep': 1, 'master.comp': 0.35, 'master.drive': 0.15 } },
   { id: 'steppers-93', name: 'Warrior Step', style: 'Steppers, 1990s', bpm: 140, stems: ['Kick', 'Snare', 'Hats', 'Bass', 'Skank', 'Bubble', 'Choir', 'Flute'], echo: 1.5, render: steppers,
     mix: { 'ch1.echo': 0.12, 'ch1.spring': 0.15, 'ch2.pan': 0.12, 'ch4.echo': 0.25, 'ch4.pan': 0.15, 'ch5.pan': -0.3, 'ch6.spring': 0.3, 'ch7.echo': 0.45, 'ch7.spring': 0.3, 'echo.feedback': 0.6, 'echo.tone': 4200, 'spring.decay': 0.7, 'phaser.assign': 6, 'phaser.on': 1, 'phaser.rate': 0.08, 'phaser.depth': 0.9, 'siren.pitch': 620, 'siren.rate': 1.2, 'siren.sweep': 2, 'siren.depth': 0.8, 'master.comp': 0.45, 'master.drive': 0.3 } },
-  { id: 'shaker-148', name: 'Foundation Shaker', style: 'Heavyweight steppers', bpm: 148, stems: ['Kick', 'Snare', 'Hats', 'Sub', 'Grind', 'Skank', 'Brass', 'Alarm'], echo: 1.5, render: shaker,
-    mix: { 'ch1.echo': 0.12, 'ch1.spring': 0.18, 'ch2.pan': 0.1, 'ch5.echo': 0.28, 'ch5.pan': 0.12, 'ch6.echo': 0.32, 'ch6.spring': 0.3, 'ch7.echo': 0.4, 'ch7.spring': 0.35, 'ch7.pan': -0.2, 'echo.feedback': 0.62, 'echo.tone': 4800, 'echo.toSpring': 0.25, 'spring.decay': 0.72, 'phaser.assign': 2, 'phaser.rate': 0.1, 'siren.pitch': 760, 'siren.rate': 5.5, 'siren.sweep': 0, 'siren.depth': 0.75, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.42 } },
-  { id: 'chamber-142', name: 'Pressure Chamber', style: 'Dark steppers, wobble and acid', bpm: 142, stems: ['Kick', 'Snare', 'Percussion', 'Sub', 'Wobble', 'Skank', 'Acid', 'Iron and alarm'], echo: 1.5, render: chamber,
-    mix: { 'ch1.spring': 0.28, 'ch1.echo': 0.1, 'ch2.pan': -0.12, 'ch5.echo': 0.35, 'ch5.pan': 0.2, 'ch6.echo': 0.22, 'ch6.pan': -0.2, 'ch7.echo': 0.45, 'ch7.spring': 0.45, 'echo.feedback': 0.66, 'echo.tone': 3600, 'echo.wow': 0.4, 'echo.toSpring': 0.3, 'spring.decay': 0.8, 'spring.tone': 0.5, 'phaser.assign': 6, 'phaser.on': 1, 'phaser.rate': 0.07, 'phaser.depth': 1, 'siren.pitch': 420, 'siren.rate': 9, 'siren.sweep': 3, 'siren.depth': 0.4, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.45 } },
-  { id: 'marching-150', name: 'Marching Lion', style: 'Militant steppers', bpm: 150, stems: ['Kick', 'March snare', 'Hats', 'Sub', 'Bass', 'Skank', 'Trumpets', 'Choir'], echo: 1.5, render: marching,
-    mix: { 'ch1.spring': 0.14, 'ch2.pan': 0.12, 'ch5.echo': 0.22, 'ch5.pan': -0.15, 'ch6.echo': 0.36, 'ch6.spring': 0.32, 'ch7.spring': 0.35, 'echo.feedback': 0.58, 'echo.tone': 5000, 'spring.decay': 0.7, 'phaser.assign': 7, 'phaser.on': 1, 'phaser.rate': 0.09, 'phaser.depth': 0.9, 'siren.pitch': 980, 'siren.rate': 2.4, 'siren.sweep': 1, 'siren.depth': 0.9, 'siren.echo': 0.8, 'master.comp': 0.5, 'master.drive': 0.38 } },
+  { ...shaker148, id: 'shaker-138', bpm: 138, render: (fs) => shaker(fs, 138) },
+  { ...chamber142, id: 'chamber-132', bpm: 132, render: (fs) => chamber(fs, 132) },
+  { ...marching150, id: 'marching-135', bpm: 135, render: (fs) => marching(fs, 135) },
+  { id: 'sierra-130', name: 'Sierra Step', style: 'Acoustic roots steppers', bpm: 130, stems: ['Kick', 'Rim', 'Hand drums', 'Guiro and wood', 'Bass', 'Skank', 'Nylon guitar', 'Melodica'], echo: 1.5, render: sierra,
+    mix: { 'ch1.echo': 0.18, 'ch1.spring': 0.25, 'ch2.pan': -0.2, 'ch2.spring': 0.12, 'ch3.pan': 0.35, 'ch3.echo': 0.15, 'ch5.echo': 0.3, 'ch5.spring': 0.25, 'ch6.spring': 0.28, 'ch6.echo': 0.12, 'ch6.pan': -0.15, 'ch7.echo': 0.4, 'ch7.spring': 0.3, 'ch7.pan': 0.12, 'echo.feedback': 0.55, 'echo.tone': 3800, 'echo.wow': 0.35, 'spring.decay': 0.7, 'phaser.assign': 6, 'phaser.rate': 0.1, 'siren.pitch': 660, 'siren.rate': 2, 'siren.depth': 0.7, 'siren.echo': 0.8, 'master.comp': 0.42, 'master.drive': 0.3 } },
+  { id: 'temple-124', name: 'Temple Warrior', style: 'UK sound-system steppers', bpm: 124, stems: ['Kick', 'Snare', 'Hats', 'Bass', 'Skank', 'Bubble', 'Melodica', 'Toms'], echo: 1.5, render: temple,
+    mix: { 'ch1.echo': 0.15, 'ch1.spring': 0.25, 'ch2.pan': 0.15, 'ch4.echo': 0.32, 'ch4.spring': 0.25, 'ch5.pan': -0.3, 'ch6.echo': 0.48, 'ch6.spring': 0.38, 'ch7.pan': 0.2, 'ch7.spring': 0.2, 'echo.feedback': 0.64, 'echo.tone': 3400, 'echo.wow': 0.4, 'echo.toSpring': 0.25, 'spring.decay': 0.78, 'phaser.assign': 5, 'phaser.on': 1, 'phaser.rate': 0.08, 'phaser.depth': 0.85, 'siren.pitch': 540, 'siren.rate': 6, 'siren.depth': 0.8, 'siren.echo': 0.8, 'master.comp': 0.48, 'master.drive': 0.38 } },
+  { id: 'lantern-128', name: 'Paper Lantern', style: 'Melodic digital steppers', bpm: 128, stems: ['Kick', 'Clap', 'Hats', 'Sub', 'Wobble', 'Skank', 'Plucked strings', 'Flute and chimes'], echo: 0.75, render: lantern,
+    mix: { 'ch1.spring': 0.25, 'ch1.pan': 0.08, 'ch4.pan': -0.12, 'ch4.echo': 0.18, 'ch5.echo': 0.3, 'ch5.pan': 0.2, 'ch6.echo': 0.32, 'ch6.spring': 0.22, 'ch6.pan': -0.15, 'ch7.echo': 0.4, 'ch7.spring': 0.42, 'echo.feedback': 0.6, 'echo.tone': 5200, 'spring.decay': 0.78, 'phaser.assign': 5, 'phaser.rate': 0.12, 'siren.pitch': 880, 'siren.rate': 3, 'siren.depth': 0.6, 'siren.echo': 0.8, 'master.comp': 0.45, 'master.drive': 0.3 } },
 ];
-export const riddim = (id: string | null) => RIDDIMS.find((r) => r.id === id);
+export const riddim = (id: string | null) => [...RIDDIMS, ...RETIRED].find((r) => r.id === id);

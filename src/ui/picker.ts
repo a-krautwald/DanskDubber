@@ -2,7 +2,7 @@ import type { Riddim } from '../audio/riddims.ts';
 import type { Recent } from '../project/recent.ts';
 import { button, el } from './controls.ts';
 
-/** The drop-down behind the project name: ready-made riddims first, then the user's own projects. */
+/** The drop-down behind the project name: ready-made riddims on the left, the user's own projects on the right. */
 export function riddimPicker(riddims: readonly Riddim[], load: (r: Riddim) => void, own: { list(): Promise<Recent[]>; open(r: Recent): void; forget(r: Recent): Promise<void> }) {
   const toggle = button('', '', 'proj'), menu = el('div', 'picker'), label = toggle.firstElementChild!;
   toggle.append(el('i', 'caret')); toggle.setAttribute('aria-haspopup', 'menu'); toggle.setAttribute('aria-expanded', 'false');
@@ -14,18 +14,19 @@ export function riddimPicker(riddims: readonly Riddim[], load: (r: Riddim) => vo
   };
   const fill = async () => {
     const saved = await own.list();
-    menu.replaceChildren(el('h3', '', 'Riddims to play with'), ...riddims.map((r) => item(r.name, `${r.style} · ${r.bpm} BPM`, r.name === current, () => load(r))), el('h3', '', 'Your saved projects'));
-    if (!saved.length) menu.append(el('p', '', 'Projects you save or open appear here.'));
+    const left = el('div'), right = el('div'); menu.replaceChildren(left, right);
+    left.append(el('h3', '', 'Riddims to play with'), ...riddims.map((r) => item(r.name, `${r.style} · ${r.bpm} BPM`, r.name === current, () => load(r)))); right.append(el('h3', '', 'Your saved projects'));
+    if (!saved.length) right.append(el('p', '', 'Projects you save or open appear here.'));
     for (const s of saved) {
       const r = el('div', 'own'), x = el('button', 'drop01', '×'); x.type = 'button'; x.setAttribute('aria-label', `Take ${s.name} off this list`); x.title = 'Take off this list. The file itself is not deleted';
       x.addEventListener('click', () => void own.forget(s).then(fill));
-      r.append(item(s.name, new Date(s.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), s.name === current, () => own.open(s)), x); menu.append(r);
+      r.append(item(s.name, new Date(s.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), s.name === current, () => own.open(s)), x); right.append(r);
     }
   };
   toggle.addEventListener('click', async () => {
     if (menu.matches(':popover-open')) { menu.hidePopover(); return; }
     await fill();
-    const r = toggle.getBoundingClientRect(); menu.style.top = `${r.bottom + 4}px`; menu.style.left = `${Math.max(8, Math.min(innerWidth - 348, r.right - 340))}px`; menu.style.maxHeight = `${innerHeight - r.bottom - 16}px`;
+    const r = toggle.getBoundingClientRect(); menu.style.top = `${r.bottom + 4}px`; menu.style.left = `${Math.max(8, Math.min(innerWidth - 628, r.right - 620))}px`; menu.style.maxHeight = `${innerHeight - r.bottom - 16}px`;
     menu.showPopover(); (menu.querySelector<HTMLElement>('.on') ?? menu.querySelector<HTMLElement>('.pick'))?.focus();
   });
   // Closing on an outside click happens on pointerdown, before the button's own click would open it again

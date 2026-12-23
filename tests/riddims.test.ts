@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RIDDIMS } from '../src/audio/riddims.ts';
+import { RETIRED, RIDDIMS } from '../src/audio/riddims.ts';
 import { CHANNELS, PARAM_INDEX, PARAMS } from '../src/engine/params.ts';
 
 const FS = 24000; // half rate: quicker, same music
 // Saved moves are timed against these lengths. If this fails, restore the riddim and add a new one instead.
-const BARS: Record<string, number> = { 'one-drop': 8, 'rockers-76': 16, 'far-east-74': 16, 'digi-86': 16, 'steppers-93': 32, 'shaker-148': 32, 'chamber-142': 32, 'marching-150': 32 };
+const BARS: Record<string, number> = { 'one-drop': 8, 'rockers-76': 16, 'far-east-74': 16, 'digi-86': 16, 'steppers-93': 32, 'shaker-148': 32, 'chamber-142': 32, 'marching-150': 32,
+  'shaker-138': 32, 'chamber-132': 32, 'marching-135': 32, 'sierra-130': 32, 'temple-124': 32, 'lantern-128': 32 };
 
-for (const r of RIDDIMS) test(`${r.name} has eight sound stems of the promised length`, () => {
+for (const r of [...RIDDIMS, ...RETIRED]) test(`${r.id} has eight sound stems of the promised length`, () => {
   const stems = [...r.render(FS)], want = 240 / r.bpm * BARS[r.id] * FS;
   assert.equal(stems.length, CHANNELS); assert.equal(r.stems.length, CHANNELS);
   for (const [i, s] of stems.entries()) {
