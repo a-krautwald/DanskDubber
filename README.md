@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Version 1.3.1.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.4.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 

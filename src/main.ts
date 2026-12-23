@@ -16,6 +16,7 @@ import { FORMAT, packMoves, parseProject, type Project } from './project/format.
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
 import { Heat } from './engine/heat.ts';
+import { charm } from './ui/charm.ts';
 import { smoke } from './ui/smoke.ts';
 import { midiPanel } from './ui/midi.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
@@ -161,6 +162,7 @@ async function build() {
   choice(where, 'knob.assign', 'Filter on'); choice(phaseOn, 'phaser.assign', 'Phaser on');
   const side = el('div', 'side'); side.append(whereLab, where, knob(desk, 'knob.res', { label: 'Resonance', name: 'Big Knob resonance', colour: BLACK, format: pct }), el('p', 'hint', 'Keys , and . step it'));
   const bigHead = el('div', 'head'); bigHead.append(el('h2', 'dymo', 'Hi pass filter'), armButton('knob', 'the hi pass filter'));
+  const beads = charm(); big.append(beads.node);
   big.append(bigHead, row(bigKnob, side));
 
   const echo = el('section', 'unit');
@@ -531,6 +533,7 @@ async function build() {
   let writing = '';
   desk.onReport = (r) => {
     const since = performance.now(), gap = Math.min(0.2, (since - heardAt) / 1000); heardAt = since;
+    beads.feel(Math.max(r.meters[CHANNELS + 2], r.meters[CHANNELS + 3]));
     heats.forEach((h, i) => { const size = h.feed(r.meters[i], gap); if (size) haze.puff(meters[i].node, size); });
     r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.pos = r.pos; view.playing = desk.playing;
 
@@ -551,7 +554,7 @@ async function build() {
     if (n !== view.length) { view.length = n; refit = true; if (n && view.section && view.section.to > n) setSection(null); }
     if (refit && n && !busy) { refit = false; line.fit(); }
   };
-  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); requestAnimationFrame(frame); };
+  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); beads.tick(performance.now()); requestAnimationFrame(frame); };
   frame();
 
   // Pick up where the last visit left off, or start with the test loop

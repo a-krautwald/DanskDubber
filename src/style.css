@@ -146,3 +146,22 @@ dialog { border: 0; padding: 0; margin: auto; color: var(--legend); background: 
   .fader { min-height: max(100px, calc(100vh - 766px)); } .armrest { height: 28px; }
 }
 @media (max-height: 860px) { #app { zoom: .855; } .time { height: 76px; } .big01 { font-size: 36px; } .readout .cap2 { display: none; } .fader { min-height: max(100px, calc(100vh - 744px)); } .armrest { height: 16px; } }
+
+/* ---- Wear ---- */
+.strip { isolation: isolate; }
+.strip > .mute::before { content: ''; position: absolute; z-index: -1; inset: -8px -10px -9px; pointer-events: none; background: url(./art/rub-mutes.webp) calc(var(--n, 0) * 14.2%) 50% / 800% 100%; }
+.strip > .fader::before { content: ''; position: absolute; z-index: -1; inset: 4px -4px 0 calc(50% + 3px); pointer-events: none; background: url(./art/rub-faders.webp) calc(var(--n, 0) * 100% / 7) 50% / 800% 100%; opacity: .85; }
+.strip:nth-child(1) { --n: 0; } .strip:nth-child(2) { --n: 3; } .strip:nth-child(3) { --n: 6; } .strip:nth-child(4) { --n: 1; } .strip:nth-child(5) { --n: 5; } .strip:nth-child(6) { --n: 2; } .strip:nth-child(7) { --n: 7; } .strip:nth-child(8) { --n: 4; }
+.strip:is(:nth-child(3), :nth-child(6)) > .fader::before { opacity: .5; } .return > .fader::before { opacity: .6; }
+/* One tired bulb, and one screw that never came back */
+.strips > .strip:nth-child(7) .vu svg { filter: brightness(.74) saturate(.9); }
+.strips > .strip:nth-child(5)::after { background: radial-gradient(circle at 50% 60%, #000 55%, #2a2b2b); box-shadow: 0 0 0 1px #000, 0 1px 0 1px #ffffff2e; }
+.armrest { position: relative; overflow: hidden; }
+.armrest::before { content: ''; position: absolute; left: 61%; top: 0; width: 230px; height: 100%; background: url(./art/crack.webp) center / 100% 100%; }
+.armrest::after { content: ''; position: absolute; left: 13%; top: -4px; width: 78px; height: calc(100% + 8px); rotate: 2.5deg; background: linear-gradient(#0008, #ffffff30 28%, #0000 55%, #0009), repeating-linear-gradient(90deg, #ffffff12 0 1px, #0000 1px 3px), repeating-linear-gradient(#0002 0 1px, #0000 1px 3px), #7b7d7a; box-shadow: 0 0 3px #000; clip-path: polygon(2px 0, 100% 0, calc(100% - 3px) 18%, 100% 36%, calc(100% - 2px) 60%, 100% 100%, 0 100%, 3px 74%, 0 48%, 3px 22%); }
+/* Fingerprints of the years on the tape */
+.strip:nth-child(3n + 1) .tape { background-color: #dccd9f; } .strip:nth-child(4n + 2) .tape { background-color: #e3d5ab; }
+
+/* ---- The charm ---- */
+.charm { position: absolute; left: calc(56% - 30px); top: -5px; width: 60px; z-index: 2; pointer-events: none; transform-origin: 50% 2px; will-change: transform; filter: drop-shadow(3px 4px 2px #0009); }
+.charm svg { display: block; width: 100%; overflow: visible; } .charm::before { content: ''; position: absolute; left: 26px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f3dfa0, #8a6a25); box-shadow: 0 1px 2px #000; z-index: 1; }
