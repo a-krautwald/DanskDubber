@@ -48,7 +48,7 @@ kbd { font: 500 12px/1 'Barlow Condensed', sans-serif; border: 1px solid current
 .where { font: inherit; font-size: 15px; width: 100%; padding: 6px; background: var(--box); color: var(--legend); border: 1px solid #000; border-radius: 2px; box-shadow: inset 0 2px 3px #000a, 0 1px #ffffff24; }
 
 /* ---- The desk ---- */
-.console { width: max-content; margin: 0 auto; filter: drop-shadow(0 16px 22px #000a); }
+.console { width: max-content; margin: 0 auto; border-radius: 0 0 13px 13px; box-shadow: 0 16px 28px #000a; }
 .desk { position: relative; display: flex; color: var(--legend); border: solid #0000; border-width: 9px 16px 0; background:
   linear-gradient(#0007, #0000 5px) padding-box, url(./art/wear.webp) center / 100% 100% no-repeat padding-box, url(./art/paint.webp) padding-box,
   linear-gradient(#ffffff30, #0000 2px) border-box, url(./art/walnut.webp) top / 900px 9px repeat-x border-box, url(./art/walnut-side.webp) left / 16px 900px repeat-y border-box, url(./art/walnut-side.webp) right / 16px 900px repeat-y border-box, #4a2f1d border-box; }
@@ -64,7 +64,7 @@ kbd { font: 500 12px/1 'Barlow Condensed', sans-serif; border: 1px solid current
 
 /* Meter bridge: one amber-lit window after another */
 .vu { position: relative; margin: 0 -6px 5px; padding: 8px 6px 9px; background: #0b0b0b; box-shadow: inset 0 -1px #ffffff26, 0 3px 4px #000a; }
-.vu svg { display: block; width: 100%; border-radius: 2px; background: radial-gradient(ellipse at 50% 118%, #fff0be 0, #ffc766 34%, #ef9a35 66%, #b4611b 100%); box-shadow: 0 0 0 1.5px #000, 0 0 0 2.5px #4b4c4a, 0 0 13px #ff9d3a45; }
+.vu { contain: paint; } .vu svg { display: block; width: 100%; border-radius: 2px; background: radial-gradient(ellipse at 50% 118%, #fff0be 0, #ffc766 34%, #ef9a35 66%, #b4611b 100%); box-shadow: 0 0 0 1.5px #000, 0 0 0 2.5px #4b4c4a, 0 0 13px #ff9d3a45; }
 .vu path { fill: none; stroke: #2a1607; stroke-width: 1.2; } .vu .hot { stroke: #b3150b; stroke-width: 3.4; } .vu .ticks line { stroke: #2a1607; stroke-width: 1; } .vu text { font: 700 8px 'Barlow Condensed', sans-serif; text-anchor: middle; fill: #2a1607; } .needle { stroke: #160a03; stroke-width: 1.3; }
 .bridge { grid-column: 1 / -1; display: flex; align-items: center; background: #0b0b0b; box-shadow: inset 0 -1px #ffffff26, 0 3px 4px #000a; } .bridge .vu { margin: 0; box-shadow: none; width: 90px; } .pair { display: flex; padding-left: 8px; }
 .plate { margin: 0 14px 0 auto; font: 800 17px/1 var(--engraved); letter-spacing: .06em; text-transform: uppercase; padding: 7px 12px; color: #16181a; background: linear-gradient(#e2e3df, #a4a6a2 45%, #c9cbc6); border-radius: 1px; box-shadow: 0 1px #fff9 inset, 0 1px 2px #000; text-shadow: 0 1px #ffffff80; }
