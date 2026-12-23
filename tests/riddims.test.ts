@@ -5,7 +5,7 @@ import { CHANNELS, PARAM_INDEX, PARAMS } from '../src/engine/params.ts';
 
 const FS = 24000; // half rate: quicker, same music
 // Saved moves are timed against these lengths. If this fails, restore the riddim and add a new one instead.
-const BARS: Record<string, number> = { 'one-drop': 8, 'rockers-76': 16, 'far-east-74': 16, 'digi-86': 16, 'steppers-93': 32 };
+const BARS: Record<string, number> = { 'one-drop': 8, 'rockers-76': 16, 'far-east-74': 16, 'digi-86': 16, 'steppers-93': 32, 'shaker-148': 32, 'chamber-142': 32, 'marching-150': 32 };
 
 for (const r of RIDDIMS) test(`${r.name} has eight sound stems of the promised length`, () => {
   const stems = [...r.render(FS)], want = 240 / r.bpm * BARS[r.id] * FS;
