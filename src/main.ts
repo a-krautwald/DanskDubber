@@ -3,10 +3,13 @@ import '@fontsource/barlow-condensed/latin-700.css';
 import '@fontsource/permanent-marker/latin-400.css';
 import './style.css';
 import { Desk } from './audio/host.ts';
+import { clearRange, NO_MOVES, type Mode, type Moves, type Pass } from './engine/automation.ts';
 import { compact, type Stem } from './audio/compact.ts';
 import { LOOP_BPM, LOOP_NAMES, renderTestLoop } from './audio/testloop.ts';
-import { CHANNELS, KNOB_STEPS, PARAMS } from './engine/params.ts';
+import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
 import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
+import { moveName, movesPanel } from './ui/moves.ts';
+import { timeline, type Section, type View } from './ui/timeline.ts';
 
 declare const __VERSION__: string;
 const desk = new Desk();
@@ -16,7 +19,7 @@ const db = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
 const RED = '#b3261e', AMBER = '#d98e1f', BLUE = '#2f6f9f', CREAM = '#e9dfc4', BLACK = '#23282a';
 const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
-let bpm = LOOP_BPM, length = 0, demo = true;
+let bpm = LOOP_BPM, demo = true;
 const names = [...LOOP_NAMES];
 /** Length of the user's own stem on each channel; 0 is empty. */
 const seconds: number[] = new Array(CHANNELS).fill(0);
@@ -44,9 +47,17 @@ async function build() {
   const h1 = el('h1'); h1.append('Dansk', el('b', '', 'Dubber'));
   const play = button('Play', 'Space', 'play');
   const rewind = button('To start', 'Home');
-  const loop = button('Loop', 'L', 'small');
   const clock = el('output', 'clock', '0:00');
-  const bar = el('input', 'bar'); bar.type = 'range'; bar.min = '0'; bar.max = '1000'; bar.value = '0'; bar.setAttribute('aria-label', 'Position');
+  const view: View = { length: 0, pos: 0, rate: desk.ctx.sampleRate, bpm, barOne: 0, section: null, recording: false, loop: true, punch: false, marks: [] };
+  const line = timeline(view, (s) => desk.seek(s), (s) => setSection(s));
+  // Recording
+  const armed = new Set(PARAMS.map((p) => p.group)), arms = new Map<string, HTMLButtonElement>();
+  let recording = false, mode: Mode = 'touch', punch = false, looping = true;
+  const armButton = (group: string, name: string) => {
+    const b = el('button', 'arm'); b.type = 'button'; b.setAttribute('aria-label', `Arm ${name} for recording`); b.title = 'Record this one. Shift-click: only this one';
+    b.addEventListener('click', (e) => { if (e.shiftKey) { armed.clear(); armed.add(group); } else if (!armed.delete(group)) armed.add(group); sendRec(); });
+    arms.set(group, b); return b;
+  };
   const tempo = el('input', 'tempo'); tempo.type = 'number'; tempo.min = '40'; tempo.max = '200'; tempo.step = '0.1'; tempo.value = String(bpm); tempo.id = 'bpm';
   const tempoLab = el('label', 'tempoLab', 'BPM'); tempoLab.htmlFor = 'bpm';
   const tap = button('Tap');
@@ -54,8 +65,17 @@ async function build() {
   const picker = el('input'); picker.type = 'file'; picker.accept = 'audio/*'; picker.multiple = true; picker.hidden = true;
   const panic = button('Kill all sound', 'Esc', 'panic');
   const status = el('p', 'status', 'Building the test loop…'); status.setAttribute('role', 'status');
-  top.append(h1, play, rewind, loop, clock, bar, tempoLab, tempo, tap, load, picker, panic);
+  top.append(h1, play, rewind, clock, line.node, tempoLab, tempo, tap, load, picker, panic);
 
+  const bar2 = el('div', 'recbar'); bar2.setAttribute('role', 'group'); bar2.setAttribute('aria-label', 'Recording moves');
+  const recB = button('Record moves', 'P', 'rec'), undoB = button('Undo pass', 'Ctrl Z', 'small'), redoB = button('Redo', 'Ctrl Y', 'small');
+  const MODES: [Mode, string, string][] = [['touch', 'Touch', 'Records while you hold a control, then returns to the earlier moves'], ['latch', 'Latch', 'Keeps recording a control from first touch until you stop'], ['write', 'Write', 'Replaces everything on the armed channels']];
+  const modeBox = el('div', 'modes'); modeBox.setAttribute('role', 'group'); modeBox.setAttribute('aria-label', 'Recording mode');
+  const modeB = MODES.map(([m, t, tip]) => { const b = button(t, '', 'small'); b.title = tip; b.addEventListener('click', () => { mode = m; sendRec(); status.textContent = `${t}: ${tip.charAt(0).toLowerCase()}${tip.slice(1)}.`; }); modeBox.append(b); return b; });
+  const allB = button('Arm all', '', 'small'), noneB = button('Arm none', '', 'small');
+  const loop = button('Loop', 'L', 'small'), fromB = button('Start', 'N', 'small'), toB = button('End', 'M', 'small'), punchB = button('Punch', 'O', 'small'), clearB = button('No section', '', 'small'), oneB = button('Bar 1 is here', '', 'small');
+  punchB.title = 'Record only inside the section'; fromB.title = 'Section starts at the playhead'; toB.title = 'Section ends at the playhead'; oneB.title = 'Line the bar numbers up with the music';
+  bar2.append(recB, modeBox, allB, noneB, undoB, redoB, el('span', 'sep'), el('span', 'cap2', 'Section'), fromB, toB, loop, punchB, clearB, oneB);
   const main = el('main', 'desk');
   const strips = el('section', 'strips'); strips.setAttribute('aria-label', 'Channels');
   const tapes: HTMLElement[] = [];
@@ -82,7 +102,7 @@ async function build() {
       group('Spring', row(knob(desk, id('spring'), { label: 'Send', name: `${nm()} spring send`, colour: BLUE, size: 'mid', format: pct }),
         momentary(desk, id('springThrow'), 'Throw', `${nm()} throw into spring`, SPRING_KEYS[c], 'throw blue'))),
       row(toggle(desk, id('pre'), 'Pre', `${nm()} sends ignore mute and fader`, '', 'small'),
-        toggle(desk, id('solo'), 'Solo', `${nm()} solo`, '', 'small solo')),
+        toggle(desk, id('solo'), 'Solo', `${nm()} solo`, '', 'small solo'), armButton(`ch${c}`, nm())),
       toggle(desk, id('mute'), 'Mute', `${nm()} mute`, String(c + 1), 'mute'),
       fader(desk, id('fader'), `${nm()} fader`), tape);
     s.addEventListener('dragover', (e) => { e.preventDefault(); s.classList.add('drop'); });
@@ -95,7 +115,7 @@ async function build() {
   const ret = (title: string, key: string, other: string, otherId: string, colour: string, muteKey: string) => {
     const s = el('section', 'strip return'); s.setAttribute('aria-label', `${title} return`);
     const m = vu(title); meters.push(m);
-    s.append(m.node, group(`Into ${other}`, row(knob(desk, otherId, { label: 'Send', name: `${title} into ${other}`, colour, size: 'mid', format: pct }))),
+    s.append(m.node, group(`Into ${other}`, row(knob(desk, otherId, { label: 'Send', name: `${title} into ${other}`, colour, size: 'mid', format: pct }), armButton(key, title))),
       toggle(desk, `${key}.mute`, 'Mute', `${title} mute`, muteKey, 'mute'), fader(desk, `${key}.level`, `${title} level`), el('div', 'dymo', title));
     return s;
   };
@@ -112,14 +132,16 @@ async function build() {
   const whereLab = el('label', 'lab', 'Filter on'); whereLab.htmlFor = 'where';
   const fillWhere = () => { const v = where.value || String(CHANNELS); where.replaceChildren(); [...names, 'Whole mix', 'Echo return'].forEach((n, i) => where.add(new Option(n, String(i)))); where.value = v; };
   fillWhere();
+  where.dataset.id = 'knob.assign'; desk.watch('knob.assign', (v) => { where.value = String(v); });
   where.addEventListener('change', () => { desk.set('knob.assign', Number(where.value)); where.blur(); });
   const side = el('div', 'side'); side.append(whereLab, where, knob(desk, 'knob.res', { label: 'Resonance', name: 'Big Knob resonance', colour: BLACK, format: pct }), el('p', 'hint', 'Keys , and . step it'));
-  big.append(el('h2', 'dymo', 'Hi pass filter'), row(bigKnob, side));
+  const bigHead = el('div', 'head'); bigHead.append(el('h2', 'dymo', 'Hi pass filter'), armButton('knob', 'the hi pass filter'));
+  big.append(bigHead, row(bigKnob, side));
 
   const echo = el('section', 'unit');
   const sync = el('div', 'sync'); sync.setAttribute('role', 'group'); sync.setAttribute('aria-label', 'Echo time in step with the tempo');
   const DIV: [string, number][] = [['1/8', 0.5], ['1/8.', 0.75], ['1/4T', 2 / 3], ['1/4', 1], ['1/4.', 1.5]];
-  const divs = DIV.map(([t, beats]) => { const b = button(t, '', 'small'); b.addEventListener('click', () => desk.set('echo.time', 60000 / bpm * beats)); sync.append(b); return { b, beats }; });
+  const divs = DIV.map(([t, beats]) => { const b = button(t, '', 'small'); b.addEventListener('click', () => desk.tap('echo.time', 60000 / bpm * beats)); sync.append(b); return { b, beats }; });
   const lightDivs = () => divs.forEach(({ b, beats }) => { const on = Math.abs(desk.get('echo.time') - 60000 / bpm * beats) < 1.5; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   echo.append(el('h2', 'dymo', 'Tape echo'), row(
     knob(desk, 'echo.time', { label: 'Time', name: 'Echo time', colour: AMBER, size: 'large', log: true, format: (v) => `${Math.round(v)} ms` }),
@@ -141,32 +163,90 @@ async function build() {
   const master = el('section', 'unit master');
   const ml = vu('Master left'), mr = vu('Master right'); meters.push(ml, mr);
   const mm = el('div', 'pair'); mm.append(ml.node, mr.node);
-  master.append(el('h2', 'dymo', 'Master'), row(mm,
+  const mHead = el('div', 'head'); mHead.append(el('h2', 'dymo', 'Master'), armButton('master', 'the master'));
+  master.append(mHead, row(mm,
     knob(desk, 'master.drive', { label: 'Tape drive', name: 'Master tape drive', colour: RED, size: 'mid', format: pct }),
     knob(desk, 'master.fader', { label: 'Volume', name: 'Master volume', colour: CREAM, size: 'large', format: pct })));
   rack.append(big, echo, spring, master);
   main.append(strips, rack);
   const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); ver.append(load01, `Version ${__VERSION__}`);
   foot.append(status, ver);
-  app.replaceChildren(top, main, foot);
+  const panel = movesPanel(view, (i) => clearMoves([i]));
+  app.replaceChildren(top, bar2, main, foot, panel.node);
+
+  // Passes: what each recording changed, for undo and redo
+  let done: Pass[] = [], undone: Pass[] = [];
+  const lanesChanged = () => {
+    view.marks = [...desk.lanes.values()].flatMap((m) => m.t).sort((a, b) => a - b);
+    panel.show(desk.lanes, (i) => desk.base[i], names);
+    for (const e of app.querySelectorAll<HTMLElement>('[data-id]')) e.classList.toggle('moves-on', !!desk.lanes.get(PARAM_INDEX.get(e.dataset.id!)!)?.t.length);
+    undoB.disabled = !done.length; redoB.disabled = !undone.length;
+  };
+  const addPass = (p: Pass) => { done.push(p); undone = []; };
+  const describe = (p: Pass) => { const n = p.after.map(([i]) => moveName(i, names)); return n.length > 3 ? `${n.slice(0, 2).join(', ')} and ${n.length - 2} more` : n.join(', '); };
+  const undo = () => {
+    if (recording && desk.playing) { status.textContent = 'Stop first, then undo the pass.'; return; }
+    const p = done.pop(); if (!p) return;
+    undone.push(p); desk.putLanes(p.before); lanesChanged(); status.textContent = `Undone: ${describe(p)}`;
+  };
+  const redo = () => {
+    if (recording && desk.playing) { status.textContent = 'Stop first, then redo the pass.'; return; }
+    const p = undone.pop(); if (!p) return;
+    done.push(p); desk.putLanes(p.after); lanesChanged(); status.textContent = `Redone: ${describe(p)}`;
+  };
+  undoB.addEventListener('click', undo); redoB.addEventListener('click', redo);
+  function clearMoves(which: number[]) {
+    if (recording && desk.playing) { status.textContent = 'Stop first, then clear moves.'; return; }
+    const p: Pass = { before: [], after: [] };
+    for (const i of which) {
+      const m = desk.lanes.get(i) ?? NO_MOVES, s = view.section, next: Moves = s ? clearRange(i, m, desk.base[i], s.from, s.to) : NO_MOVES;
+      if (next.t.join() === m.t.join() && next.v.join() === m.v.join()) continue;
+      p.before.push([i, m]); p.after.push([i, next]);
+    }
+    if (!p.after.length) { status.textContent = 'There are no moves to clear in this section. Press No section to clear the whole song.'; return; }
+    addPass(p); desk.putLanes(p.after); lanesChanged();
+    status.textContent = `Cleared ${view.section ? 'in the section' : 'for the whole song'}: ${describe(p)}`;
+  }
+  const mark = (b: HTMLButtonElement, on: boolean) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+  function sendRec() {
+    desk.record(recording, mode, armed); view.recording = recording;
+    mark(recB, recording); modeB.forEach((b, n) => mark(b, MODES[n][0] === mode)); arms.forEach((b, g) => mark(b, armed.has(g)));
+    document.body.classList.toggle('recording', recording);
+  }
+  const setRec = (on: boolean) => {
+    recording = on; sendRec();
+    if (on) status.textContent = !armed.size ? 'Nothing is armed. Press a red arm button to choose what to record.' : desk.playing ? 'Recording your moves.' : 'Ready. Press Space and your moves are recorded.';
+  };
+  recB.addEventListener('click', () => setRec(!recording));
+  allB.addEventListener('click', () => { arms.forEach((_, g) => armed.add(g)); sendRec(); });
+  noneB.addEventListener('click', () => { armed.clear(); sendRec(); });
+  const sendSection = () => {
+    const s = view.section; view.loop = looping; view.punch = punch && !!s;
+    desk.loop(looping); desk.section(s?.from ?? 0, s?.to ?? 0, looping, punch);
+    mark(loop, looping); mark(punchB, punch); clearB.disabled = !s; panel.repaint();
+  };
+  function setSection(s: Section | null) { view.section = s; if (!s) punch = false; sendSection(); }
+  const beatAt = () => { const b = 60 / bpm * view.rate; return Math.min(view.length, Math.max(0, Math.round(view.barOne + Math.round((view.pos - view.barOne) / b) * b))); };
+  const setFrom = () => { const a = beatAt(), s = view.section; setSection({ from: a, to: s && s.to > a ? s.to : view.length }); };
+  const setTo = () => { const b = beatAt(), s = view.section; if (b > 0) setSection({ from: s && s.from < b ? s.from : 0, to: b }); };
+  const setPunch = () => { if (!view.section) { status.textContent = 'Drag on the timeline to choose a section first, then press Punch.'; return; } punch = !punch; sendSection(); };
+  fromB.addEventListener('click', setFrom); toB.addEventListener('click', setTo); punchB.addEventListener('click', setPunch);
+  clearB.addEventListener('click', () => setSection(null)); oneB.addEventListener('click', () => { view.barOne = Math.round(view.pos); });
+  addEventListener('beforeunload', (e) => { if (done.length || !demo) e.preventDefault(); });
 
   // Transport behaviour
   const showPlay = () => { play.classList.toggle('on', desk.playing); play.firstElementChild!.textContent = desk.playing ? 'Stop' : 'Play'; };
   const playStop = () => { void desk.play(!desk.playing).then(showPlay); };
   play.addEventListener('click', playStop);
-  let looping = true;
-  const setLoop = (on: boolean) => { looping = on; desk.loop(on); loop.classList.toggle('on', on); loop.setAttribute('aria-pressed', String(on)); };
+  const setLoop = (on: boolean) => { looping = on; sendSection(); };
   loop.addEventListener('click', () => setLoop(!looping));
-  setLoop(true);
+  setLoop(true); sendRec();
   rewind.addEventListener('click', () => desk.seek(0));
   panic.addEventListener('click', () => desk.panic());
-  let scrubbing = false;
-  bar.addEventListener('pointerdown', () => { scrubbing = true; });
-  bar.addEventListener('change', () => { scrubbing = false; desk.seek(Number(bar.value) / 1000 * length); bar.blur(); });
   const setBpm = (v: number) => {
     if (!(v >= 40 && v <= 200)) return;
     const on = divs.find(({ b }) => b.classList.contains('on'));
-    bpm = v; if (on) desk.set('echo.time', 60000 / bpm * on.beats); else lightDivs();
+    bpm = view.bpm = v; if (on) desk.set('echo.time', 60000 / bpm * on.beats); else lightDivs();
   };
   tempo.addEventListener('change', () => { setBpm(Number(tempo.value)); tempo.value = String(+bpm.toFixed(1)); });
   let taps: number[] = [];
@@ -199,6 +279,7 @@ async function build() {
       if (fresh) { // only clear the desk once something has actually loaded
         if (desk.playing) { await desk.play(false); showPlay(); }
         for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; }
+        desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); done = []; undone = []; view.barOne = 0; setSection(null);
         if (demo) { // the test loop's own balance would make no sense on other stems
           for (const d of PARAMS) if (d.id.startsWith('ch')) desk.set(d.id, d.def);
           setLoop(false);
@@ -209,7 +290,7 @@ async function build() {
       desk.stem(from + i, stem);
     }
     names.forEach((n, c) => { tapes[c].textContent = n; tapes[c].title = `${n}. Click to load a stem, or drop a file on the strip`; });
-    fillWhere();
+    fillWhere(); lanesChanged();
     const long = seconds.filter((x) => x > 0), spread = Math.max(...long) - Math.min(...long);
     if (count) notes.unshift(`${count} ${count === 1 ? 'stem' : 'stems'} loaded. Set the BPM so the echo times fit.`);
     if (count && spread > 1) notes.push(`The stems differ in length by ${Math.round(spread)} seconds, so check that they all start at the same point.`);
@@ -223,17 +304,26 @@ async function build() {
   ECHO_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.echoThrow`; });
   SPRING_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.springThrow`; });
   const down = new Set<string>();
-  const release = () => { for (const k of down) desk.set(held[k], 0); down.clear(); };
+  const letGo = (id: string) => { desk.set(id, 0); desk.touch(id, false); };
+  const release = () => { for (const k of down) letGo(held[k]); down.clear(); };
   const flip = (id: string) => desk.set(id, desk.get(id) > 0.5 ? 0 : 1);
   addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !(e.target instanceof HTMLInputElement)) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type === 'number') || e.target instanceof HTMLSelectElement) return;
     const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
-    if (held[e.code]) { if (!e.repeat) { down.add(e.code); desk.set(held[e.code], 1); } }
+    if (held[e.code]) { if (!e.repeat) { down.add(e.code); desk.touch(held[e.code], true); desk.set(held[e.code], 1); } }
     else if (e.code === 'Comma' || e.code === 'Period') desk.set('knob.step', desk.get('knob.step') + (e.code === 'Period' ? 1 : -1));
     else if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
     else if (digit) { const n = Number(digit[1]); flip(n <= CHANNELS ? `ch${n - 1}.mute` : n === 9 ? 'echo.mute' : 'spring.mute'); }
     else if (e.code === 'Space') playStop();
     else if (e.code === 'KeyL') setLoop(!looping);
+    else if (e.code === 'KeyP') setRec(!recording);
+    else if (e.code === 'KeyO') setPunch();
+    else if (e.code === 'KeyN') setFrom();
+    else if (e.code === 'KeyM') setTo();
     else if (e.code === 'KeyX') doKick();
     else if (e.code === 'Home') desk.seek(0);
     else if (e.code === 'Escape') desk.panic();
@@ -242,19 +332,28 @@ async function build() {
   });
   addEventListener('keyup', (e) => {
     if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) e.preventDefault();
-    if (down.delete(e.code)) desk.set(held[e.code], 0);
+    if (down.delete(e.code)) letGo(held[e.code]);
   });
   addEventListener('blur', release);
 
+  let writing = '';
   desk.onReport = (r) => {
-    r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); length = r.length;
+    r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.length = r.length; view.pos = r.pos;
     if (r.ended) { desk.playing = false; showPlay(); }
     if (r.load !== undefined) { load01.textContent = `Audio load ${Math.round(r.load * 100)}% `; load01.classList.toggle('high', r.load > 0.7); }
     const s = r.pos / desk.ctx.sampleRate;
     clock.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    if (!scrubbing) bar.value = String(length ? r.pos / length * 1000 : 0);
+    if (r.passes.length) {
+      for (const p of r.passes) { for (const [i, m] of p.after) desk.lanes.set(i, m); addPass(p); }
+      lanesChanged(); status.textContent = `Recorded: ${describe(r.passes[r.passes.length - 1])}`;
+    }
+    if (recording && !r.recording && mode === 'write' && r.passes.length) { recording = false; sendRec(); }
+    const now = r.writing.join(); if (now !== writing) {
+      writing = now; const on = new Set(r.writing.map((i) => PARAMS[i].id));
+      for (const e of app.querySelectorAll<HTMLElement>('[data-id]')) e.classList.toggle('writing', on.has(e.dataset.id!));
+    }
   };
-  const frame = () => { for (const m of meters) m.tick(); requestAnimationFrame(frame); };
+  const frame = () => { for (const m of meters) m.tick(); line.draw(); panel.playhead(); requestAnimationFrame(frame); };
   frame();
 
   // A starting balance that already sounds like something
@@ -262,7 +361,8 @@ async function build() {
   setBpm(LOOP_BPM); desk.set('echo.time', 60000 / bpm * 0.75);
   await new Promise((r) => setTimeout(r, 30));
   renderTestLoop(desk.ctx.sampleRate).forEach((s, c) => desk.stem(c, compact(s, null, desk.ctx.sampleRate)));
-  status.textContent = 'Press Space to play. Hold Q to I to throw a channel into the echo, A to K for the spring.';
+  status.textContent = 'Press Space to play. Press P to record your moves.';
+  lanesChanged();
   document.body.dataset.ready = '1';
 }
 

@@ -2,6 +2,9 @@
 // automation and MIDI all address controls by these ids.
 export const CHANNELS = 8;
 
+/** dial: moves freely. switch: stays where it is put. hold: on only while pressed. trigger: a single hit. */
+export type Kind = 'dial' | 'switch' | 'hold' | 'trigger';
+
 export interface ParamDef {
   id: string;
   min: number;
@@ -9,10 +12,16 @@ export interface ParamDef {
   def: number;
   /** smoothing time in ms inside the engine; 0 = jump */
   smooth: number;
+  kind: Kind;
+  /** What it belongs to, for arming: ch0 to ch7, echo, spring, knob or master. */
+  group: string;
 }
 
 const defs: ParamDef[] = [];
-const p = (id: string, min: number, max: number, def: number, smooth = 8) => defs.push({ id, min, max, def, smooth });
+const p = (id: string, min: number, max: number, def: number, smooth = 8) => defs.push({
+  id, min, max, def, smooth, group: id.split('.')[0],
+  kind: /\.(mute|solo|pre|step|assign)$/.test(id) ? 'switch' : /(Throw|\.push)$/.test(id) ? 'hold' : /\.kick$/.test(id) ? 'trigger' : 'dial',
+});
 
 for (let c = 0; c < CHANNELS; c++) {
   p(`ch${c}.gain`, -18, 18, 0, 15);
@@ -43,6 +52,7 @@ p('spring.tone', 0, 1, 0.6, 20);
 p('spring.level', 0, 1, 0.75);
 p('spring.mute', 0, 1, 0, 2);
 p('spring.toEcho', 0, 1, 0);
+p('spring.kick', 0, 1, 0, 0);
 p('knob.step', 0, 11, 0, 0);
 p('knob.res', 0, 1, 0.35, 20);
 p('knob.assign', 0, CHANNELS + 1, CHANNELS, 0); // channels, then master, then echo return

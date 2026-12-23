@@ -17,6 +17,7 @@ function slider(desk: Desk, id: string, o: Opts, body: HTMLElement, travel: () =
   const toN = (v: number) => o.log ? Math.log(v / d.min) / Math.log(d.max / d.min) : (v - d.min) / (d.max - d.min);
   const toV = (n: number) => { const x = clamp01(n), v = o.log ? d.min * Math.pow(d.max / d.min, x) : d.min + x * (d.max - d.min); return o.steps ? Math.round(v) : v; };
   body.tabIndex = 0;
+  body.dataset.id = id;
   body.setAttribute('role', 'slider');
   body.setAttribute('aria-label', o.name);
   body.setAttribute('aria-valuemin', String(d.min));
@@ -29,7 +30,7 @@ function slider(desk: Desk, id: string, o: Opts, body: HTMLElement, travel: () =
   let n = 0, y = 0;
   body.addEventListener('pointerdown', (e) => {
     if (e.button) return;
-    body.setPointerCapture(e.pointerId); n = toN(desk.get(id)); y = e.clientY; body.classList.add('held'); e.preventDefault();
+    body.setPointerCapture(e.pointerId); n = toN(desk.get(id)); y = e.clientY; body.classList.add('held'); if (d.kind === 'dial') desk.touch(id, true); e.preventDefault();
     body.focus({ preventScroll: true });
   });
   body.addEventListener('pointermove', (e) => {
@@ -37,10 +38,10 @@ function slider(desk: Desk, id: string, o: Opts, body: HTMLElement, travel: () =
     n += (y - e.clientY) / travel() * (e.shiftKey ? 0.2 : 1); y = e.clientY;
     desk.set(id, toV(n));
   });
-  const drop = () => { body.classList.remove('held'); };
+  const drop = () => { body.classList.remove('held'); if (d.kind === 'dial') desk.touch(id, false); };
   body.addEventListener('lostpointercapture', drop);
-  body.addEventListener('dblclick', () => desk.set(id, d.def));
-  const nudge = (dir: number, fine: boolean) => desk.set(id, o.steps ? desk.get(id) + dir : toV(toN(desk.get(id)) + dir * (fine ? 0.01 : 0.04)));
+  body.addEventListener('dblclick', () => desk.brush(id, d.def));
+  const nudge = (dir: number, fine: boolean) => desk.brush(id, o.steps ? desk.get(id) + dir : toV(toN(desk.get(id)) + dir * (fine ? 0.01 : 0.04)));
   let wheel = 0;
   body.addEventListener('wheel', (e) => {
     e.preventDefault(); wheel += e.deltaY;
@@ -79,7 +80,7 @@ export function button(text: string, key = '', cls = ''): HTMLButtonElement {
 }
 export function toggle(desk: Desk, id: string, text: string, name: string, key = '', cls = '') {
   const b = button(text, key, cls);
-  b.setAttribute('aria-label', name);
+  b.setAttribute('aria-label', name); b.dataset.id = id;
   b.addEventListener('click', () => desk.set(id, desk.get(id) > 0.5 ? 0 : 1));
   desk.watch(id, (v) => { b.classList.toggle('on', v > 0.5); b.setAttribute('aria-pressed', String(v > 0.5)); });
   return b;
@@ -87,12 +88,12 @@ export function toggle(desk: Desk, id: string, text: string, name: string, key =
 /** Active only while held. */
 export function momentary(desk: Desk, id: string, text: string, name: string, key = '', cls = '') {
   const b = button(text, key, cls);
-  b.setAttribute('aria-label', name);
-  b.addEventListener('pointerdown', (e) => { if (e.button) return; b.setPointerCapture(e.pointerId); desk.set(id, 1); });
-  b.addEventListener('lostpointercapture', () => desk.set(id, 0));
-  b.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat) desk.set(id, 1); });
-  b.addEventListener('keyup', (e) => { if (e.key === 'Enter') desk.set(id, 0); });
-  b.addEventListener('blur', () => { if (desk.get(id)) desk.set(id, 0); });
+  b.setAttribute('aria-label', name); b.dataset.id = id;
+  const press = () => { desk.touch(id, true); desk.set(id, 1); }, release = () => { desk.set(id, 0); desk.touch(id, false); };
+  b.addEventListener('pointerdown', (e) => { if (e.button) return; b.setPointerCapture(e.pointerId); press(); });
+  b.addEventListener('lostpointercapture', release);
+  b.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat) press(); });
+  b.addEventListener('keyup', (e) => { if (e.key === 'Enter') release(); });
   desk.watch(id, (v) => b.classList.toggle('on', v > 0.5));
   return b;
 }

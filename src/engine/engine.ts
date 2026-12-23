@@ -1,4 +1,5 @@
 import { Biquad, OnePole, Svf } from './dsp.ts';
+import { Automation, type Moves } from './automation.ts';
 import { TapeEcho } from './echo.ts';
 import { SpringReverb } from './spring.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX, faderGain } from './params.ts';
@@ -66,6 +67,15 @@ export class Engine {
   /** Highest level since last read: channels, echo, spring, master left, master right. */
   meters = new Float32Array(CHANNELS + 4);
 
+  readonly auto: Automation;
+  /** Section to loop, in samples. No section: the whole song loops. */
+  private secFrom = 0; private secTo = 0;
+  /** Where a run-up is heading, or -1. */
+  private goal = -1;
+  private jump = -1;
+  private fadeIn = false;
+  private scratch = [new Float32Array(128), new Float32Array(128)];
+
   private target = new Float64Array(PARAMS.length);
   private value = new Float64Array(PARAMS.length);
   private coef = new Float64Array(PARAMS.length);
@@ -89,11 +99,12 @@ export class Engine {
     time: idx('echo.time'), fb: idx('echo.feedback'), push: idx('echo.push'), etone: idx('echo.tone'), wow: idx('echo.wow'),
     elev: idx('echo.level'), emute: idx('echo.mute'), e2s: idx('echo.toSpring'),
     dec: idx('spring.decay'), stone: idx('spring.tone'), slev: idx('spring.level'), smute: idx('spring.mute'), s2e: idx('spring.toEcho'),
-    kstep: idx('knob.step'), kres: idx('knob.res'), kass: idx('knob.assign'), drive: idx('master.drive'), mfad: idx('master.fader'),
+    kick: idx('spring.kick'), kstep: idx('knob.step'), kres: idx('knob.res'), kass: idx('knob.assign'), drive: idx('master.drive'), mfad: idx('master.fader'),
   };
 
   constructor(fs: number) {
     this.fs = fs;
+    this.auto = new Automation(fs, (i, v) => this.aim(i, v), (i) => this.target[i]);
     PARAMS.forEach((d, i) => {
       this.target[i] = this.value[i] = d.def;
       this.coef[i] = d.smooth ? 1 - Math.exp(-1 / (d.smooth * 0.001 * fs)) : 1;
@@ -117,11 +128,65 @@ export class Engine {
   }
 
   set(id: string, v: number) { this.setIndex(idx(id), v); }
+  /** A move by the user: heard at once, and recorded if this control is armed and recording is on. */
   setIndex(i: number, v: number) {
     const d = PARAMS[i];
-    if (!d || !Number.isFinite(v)) return;
-    this.target[i] = Math.min(d.max, Math.max(d.min, v));
-    this.moving.add(i);
+    if (d && Number.isFinite(v)) this.auto.set(i, Math.min(d.max, Math.max(d.min, v)), this.pos);
+  }
+  touch(i: number, on: boolean, sticky = false) { this.auto.touch(i, on, this.pos, sticky); }
+  setLane(i: number, m: Moves) { this.auto.setLane(i, m, this.pos); }
+  current(i: number): number { return this.target[i]; }
+  private aim(i: number, v: number) {
+    if (i === this.I.kick) { if (v > 0.5) this.spring.kick(); return; }
+    this.target[i] = v; this.moving.add(i);
+  }
+
+  /** loopIt: go round this section. punch: record only inside it. */
+  setSection(from: number, to: number, loopIt: boolean, punch: boolean) {
+    this.secFrom = loopIt ? from : 0; this.secTo = loopIt ? to : 0;
+    this.auto.setPunch(punch ? from : 0, punch ? to : 0, this.pos);
+  }
+  play(on: boolean) {
+    if (!on) {
+      if (this.goal >= 0) { this.pos = this.goal; this.goal = -1; this.fadeIn = true; this.panic(); }
+      this.jump = -1;
+      this.auto.stop(this.pos);
+      this.playing = false;
+    } else if (!this.playing) this.go(this.pos);
+  }
+  private go(pos: number) {
+    // Starting mid-song with recorded moves: the echoes thrown just before must already be in the air,
+    // so run silently through the last few seconds first.
+    if (this.auto.any && pos > 0) { this.jump = pos; return; }
+    this.pos = pos; this.playing = true; this.auto.start(pos);
+  }
+  private startRunUp() {
+    this.goal = this.jump; this.jump = -1;
+    this.panic();
+    this.pos = Math.max(0, this.goal - Math.round(3 * this.fs));
+    this.playing = true; this.run = 1;
+    this.auto.rolling = true; this.auto.start(this.pos);
+  }
+  /** Position to show: a run-up counts as already being at its destination. */
+  get place(): number { return this.goal >= 0 ? this.goal : this.jump >= 0 ? this.jump : this.pos; }
+
+  /** What the audio device calls: process(), plus the silent run-up. */
+  render(L: Float32Array, R: Float32Array, n = L.length) {
+    if (this.jump >= 0) {
+      this.process(L, R, n);
+      for (let i = 0; i < n; i++) { const g = 1 - (i + 1) / n; L[i] *= g; R[i] *= g; }
+      this.startRunUp();
+      return;
+    }
+    if (this.goal >= 0) {
+      L.fill(0); R.fill(0);
+      for (let k = 0; k < 6 && this.pos < this.goal; k++) this.process(this.scratch[0], this.scratch[1], Math.min(128, this.goal - this.pos));
+      if (this.pos >= this.goal) { this.goal = -1; this.fadeIn = true; this.auto.arrive(this.pos); }
+      this.meters.fill(0);
+      return;
+    }
+    this.process(L, R, n);
+    if (this.fadeIn) { this.fadeIn = false; for (let i = 0; i < n; i++) { const g = i / n; L[i] *= g; R[i] *= g; } }
   }
   /** scale turns stored samples back into levels, so 16-bit stems use their whole range. */
   setStem(ch: number, L: Samples | null, R: Samples | null = null, scale = 1) {
@@ -131,8 +196,14 @@ export class Engine {
     this.length = Math.max(0, ...this.strips.map((t) => t.L?.length ?? 0));
     if (this.pos >= this.length) this.pos = 0;
   }
-  seek(sample: number) { this.pos = this.length ? Math.max(0, Math.floor(sample)) % this.length : 0; }
-  kickSpring() { this.spring.kick(); }
+  seek(sample: number) {
+    const to = this.length ? Math.max(0, Math.floor(sample)) % this.length : 0;
+    if (!this.playing) { this.pos = to; if (this.jump >= 0) this.jump = to; this.auto.look(to); return; }
+    this.auto.stop(this.pos); this.goal = -1;
+    this.go(to);
+    if (this.jump >= 0) this.auto.playing = false;
+  }
+  kickSpring() { this.setIndex(this.I.kick, 1); }
   /** Silence everything still ringing. */
   panic() { this.echo.clear(); this.spring.clear(); this.knob.reset(); for (const a of this.ahead) a.fill(0); }
 
@@ -176,13 +247,17 @@ export class Engine {
 
   process(outL: Float32Array, outR: Float32Array, n = outL.length) {
     const v = this.value, t = this.target, co = this.coef, I = this.I, m = this.meters, moving = this.moving, solo = this.soloNow;
+    const secTo = this.loop && this.goal < 0 ? Math.min(this.secTo, this.length) : 0, secFrom = this.secFrom;
     for (let i = 0; i < n; i++) {
+      if (this.playing && this.pos >= this.auto.wake) this.auto.tick(this.pos);
       for (const k of moving) v[k] += co[k] * (t[k] - v[k]);
       if ((this.clock++ & 31) === 0) this.control();
 
       this.echoGain.step(); this.springGain.step(); this.masterGain.step();
       this.run += this.runCoef * ((this.playing ? 1 : 0) - this.run);
       const sounding = this.length > 0 && (this.playing || this.run > 1e-4);
+      // Round off both sides of a section loop, so the jump does not click.
+      const edge = secTo > 0 && this.pos < secTo ? this.run * Math.min(1, (secTo - this.pos) / 96, this.pos >= secFrom ? (this.pos - secFrom + 1) / 96 : 1) : this.run;
       let mixL = 0, mixR = 0, toEcho = 0, toSpring = 0;
 
       for (let c = 0; c < CHANNELS; c++) {
@@ -192,7 +267,7 @@ export class Engine {
         if (!s.L) continue;
         let l = 0, r = 0;
         if (sounding && s.L && this.pos < s.L.length) {
-          const g0 = this.run * s.scale;
+          const g0 = edge * s.scale;
           l = s.L[this.pos] * g0;
           r = stereo ? s.R![this.pos] * g0 : l;
         }
@@ -246,9 +321,15 @@ export class Engine {
       if (Math.abs(oL) > m[CHANNELS + 2]) m[CHANNELS + 2] = Math.abs(oL);
       if (Math.abs(oR) > m[CHANNELS + 3]) m[CHANNELS + 3] = Math.abs(oR);
 
-      if (sounding && ++this.pos >= this.length) {
-        this.pos = 0;
-        if (!this.loop && this.playing) { this.playing = false; this.run = 0; this.ended = true; }
+      if (sounding) {
+        this.pos++;
+        const atSection = secTo > 0 && this.pos === secTo;
+        if (atSection || this.pos >= this.length) {
+          const end = this.pos, again = this.loop && this.playing;
+          this.pos = again && secTo > 0 ? secFrom : 0;
+          if (again) this.auto.wrap(end, this.pos, atSection);
+          else if (this.playing) { this.auto.stop(end); this.playing = false; this.run = 0; this.ended = true; }
+        }
       }
     }
   }

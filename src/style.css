@@ -80,3 +80,20 @@ kbd { font: 500 12px/1 'Barlow Condensed', sans-serif; border: 1px solid current
   .fader { min-height: 120px; } .strip { gap: 5px; padding-bottom: 6px; } .mute { padding: 7px; }
   .tape { padding: 5px 4px; } .return .dymo { padding: 7px 4px; } .foot { margin-top: 5px; } .side .hint { display: none; }
 }
+
+.time { flex: 1; min-width: 200px; height: 38px; background: #0c1512; border: 1px solid #40534b; border-radius: 3px; cursor: pointer; touch-action: none; overflow: hidden; }
+.time canvas { display: block; width: 100%; height: 100%; }
+.recbar { display: flex; align-items: center; gap: 6px; max-width: 1560px; margin: 0 auto 8px; }
+.recbar .small { padding: 6px 8px; } .modes { display: flex; } .modes .btn { border-radius: 0; margin-left: -1px; } .btn:disabled { opacity: .5; cursor: default; }
+.rec { padding: 7px 12px; } .rec::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: var(--red); } .rec.on { background: var(--red); color: #fff; } .rec.on::before { background: #fff; }
+.sep { flex: 1; } .cap2 { font-size: 15px; margin-right: 2px; }
+.arm { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid #0009; background: #5d3b38; cursor: pointer; padding: 0; }
+.arm.on { background: #e0392e; } .recording .arm.on { box-shadow: 0 0 7px 2px #ff4b3e; }
+.strip .row > .small { padding-inline: 1px; } .head { display: flex; justify-content: space-between; align-items: center; }
+.dial.moves-on::after, .btn.moves-on::after, .fader.moves-on::after { content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #8fd07a; border: 1px solid #10301a; right: -2px; top: -2px; pointer-events: none; z-index: 2; }
+.btn { position: relative; } .fader.moves-on::after { right: 2px; top: 2px; }
+.dial.writing::after, .btn.writing::after, .fader.writing::after { background: #ff4b3e; border-color: #fff; content: ''; position: absolute; width: 10px; height: 10px; border-radius: 50%; right: -3px; top: -3px; z-index: 2; }
+.moves { position: relative; max-width: 1560px; margin: 10px auto 0; background: #0c1512; border: 1px solid #40534b; border-radius: 4px; padding: 10px 12px; }
+.moves h2 { font-size: 17px; margin-bottom: 8px; } .lane { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px; align-items: center; margin-bottom: 4px; }
+.lane canvas { width: 100%; height: 26px; background: #1a2823; border-radius: 2px; } .lane .name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line { position: absolute; left: 0; top: 38px; bottom: 12px; width: 1px; background: #fff; pointer-events: none; }
