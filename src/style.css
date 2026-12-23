@@ -157,3 +157,5 @@ body { background: #14211d url(./lion.svg) calc(50% + 114px) 0 / 435px 311px; }
 @keyframes wait { to { background: #f0a93a80; } } @media (prefers-reduced-motion: reduce) { .maptile.sel { animation: none; } }
 .maphead { display: flex; align-items: center; gap: 18px; margin-bottom: 6px; } .maphead h2 { margin: 0; margin-right: auto; } .tick { display: flex; align-items: center; gap: 6px; font-size: 15px; cursor: pointer; } .tick input { width: 16px; height: 16px; accent-color: #f0a93a; } .mapping p { font-size: 15px; margin-bottom: 8px; }
 .maprow { grid-template-columns: 200px 130px 1fr 180px auto; font-size: 15px; } .maprow .name { font: inherit; color: inherit; background: none; border: 0; text-align: left; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; } .maprow .where { padding: 4px 6px; } .maprow.sel { background: #f0a93a33; } .maprow .where:disabled { opacity: .5; } .dev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.smoke { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }

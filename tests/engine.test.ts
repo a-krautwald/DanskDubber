@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/engine/engine.ts';
+import { Heat } from '../src/engine/heat.ts';
 import { TapeEcho } from '../src/engine/echo.ts';
 import { compact } from '../src/audio/compact.ts';
 import { renderTestLoop } from '../src/audio/testloop.ts';
@@ -148,4 +149,10 @@ test('siren square wave has no gritty false notes', () => {
 test('compressor evens out loud and quiet, and does nothing at zero', () => {
   const ratio = (c: number) => { const a = tone(300, 4, 0.7); for (let i = 2 * FS; i < a.length; i++) a[i] *= 0.15; const e = new Engine(FS); e.setStem(0, a); e.set('master.comp', c); e.set('master.drive', 0); e.playing = true; const { L } = run(e, 4); return rms(L, FS, 1.9 * FS) / rms(L, 3 * FS, 3.9 * FS); };
   assert.ok(ratio(0) > 5); assert.ok(ratio(0.7) < ratio(0) * 0.6, `${ratio(0.7)} ${ratio(0)}`);
+});
+
+test('smoke only when overloaded, more the harder it is pushed, and it cools down', () => {
+  const total = (peak: number) => { const h = new Heat(1); let s = 0; for (let i = 0; i < 100; i++) s += h.feed(peak, 0.021); return s; };
+  assert.equal(total(0.99), 0); assert.ok(total(1.05) > 0); assert.ok(total(2) > total(1.05) * 1.5);
+  const h = new Heat(1); h.feed(2, 0.02); const hot = h.value; for (let i = 0; i < 500; i++) h.feed(0.5, 0.021); assert.ok(hot > 0.2 && h.value === 0);
 });

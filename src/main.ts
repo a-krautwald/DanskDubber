@@ -13,6 +13,8 @@ import { ask, exportDialog, keysDialog } from './ui/dialogs.ts';
 import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
+import { Heat } from './engine/heat.ts';
+import { smoke } from './ui/smoke.ts';
 import { midiPanel } from './ui/midi.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
 import { timeline, type Section, type View } from './ui/timeline.ts';
@@ -518,8 +520,13 @@ async function build() {
   });
   addEventListener('blur', release);
 
+  // Smoke: channels when they overload, the echo when it runs away, the spring when it is hammered
+  const haze = smoke(), heats = Array.from({ length: CHANNELS + 2 }, (_, i) => new Heat(i < CHANNELS ? 1 : i === CHANNELS ? 0.8 : 0.75));
+  let heardAt = performance.now();
   let writing = '';
   desk.onReport = (r) => {
+    const since = performance.now(), gap = Math.min(0.2, (since - heardAt) / 1000); heardAt = since;
+    heats.forEach((h, i) => { const size = h.feed(r.meters[i], gap); if (size) haze.puff(meters[i].node, size); });
     r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.pos = r.pos; view.playing = desk.playing;
 
     if (r.ended) { desk.playing = false; showPlay(); }
@@ -539,7 +546,7 @@ async function build() {
     if (n !== view.length) { view.length = n; refit = true; if (n && view.section && view.section.to > n) setSection(null); }
     if (refit && n && !busy) { refit = false; line.fit(); }
   };
-  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); requestAnimationFrame(frame); };
+  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); requestAnimationFrame(frame); };
   frame();
 
   // Pick up where the last visit left off, or start with the test loop
