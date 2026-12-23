@@ -31,7 +31,7 @@ export function charm() {
       const dt = Math.min(0.04, (now - last) / 1000); last = now;
       if (still.matches) return;
       speed += (-angle * 21 - speed * 0.85) * dt; angle += speed * dt; // a pendulum of about 1.4 seconds
-      if (Math.abs(angle) > 9) { angle = 9 * Math.sign(angle); speed *= 0.5; }
+      if (Math.abs(angle) > 6) { angle = 6 * Math.sign(angle); speed *= 0.5; }
       if (Math.abs(angle) < 0.03 && Math.abs(speed) < 0.05) angle = speed = 0;
       if (Math.abs(angle - shown) > 0.02 || (angle === 0 && shown !== 0)) { shown = angle; node.style.transform = `rotate(${angle.toFixed(2)}deg)`; }
     },

@@ -40,6 +40,12 @@ test('projects from before the Big Knob was corrected keep their sound', () => {
   assert.equal(make(1).controls['knob.step'], 10); assert.deepEqual(make(1).moves['knob.step'].v, [4, 7, 7, 8]); assert.deepEqual(make(2).moves['knob.step'].v, [4, 7, 8, 9]);
 });
 
+test('older projects made on the test loop open on the same riddim, and unknown riddims are refused', () => {
+  const make = (more: object) => parseProject(JSON.stringify({ app: 'DanskDubber', format: 2, rate: FS, ...more }), FS);
+  assert.equal(make({ demo: true }).preset, 'one-drop'); assert.equal(make({ demo: false }).preset, null); assert.equal(make({ format: 3, preset: 'steppers-93' }).preset, 'steppers-93');
+  assert.throws(() => make({ format: 3, preset: 'nope' }), /riddim/);
+});
+
 test('the export plays the moves, lets the echo ring out and then stops', () => {
   const { L } = all(job({ lanes: [[ix('ch0.mute'), { t: [FS], v: [1] }], [ix('ch0.echoThrow'), { t: [1.5 * FS], v: [1] }]] }));
   assert.ok(rms(L, 0.2, 0.9) > 0.1); assert.ok(rms(L, 1.1, 1.4) < 0.01); assert.ok(rms(L, 2.2, 2.6) > 0.02);

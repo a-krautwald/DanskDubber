@@ -7,15 +7,17 @@ import './style.css';
 import { Desk } from './audio/host.ts';
 import { clearRange, NO_MOVES, type Mode, type Moves, type Pass } from './engine/automation.ts';
 import { compact, type Stem } from './audio/compact.ts';
-import { LOOP_BPM, LOOP_NAMES, renderTestLoop } from './audio/testloop.ts';
+import { RIDDIMS, riddim, type Riddim } from './audio/riddims.ts';
 import { SWEEPS, WAVES } from './engine/siren.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
 import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
 import { ask, exportDialog, keysDialog } from './ui/dialogs.ts';
 import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
+import { forget, recents, remember, reopen, type Recent } from './project/recent.ts';
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
 import { Heat } from './engine/heat.ts';
+import { riddimPicker } from './ui/picker.ts';
 import { charm } from './ui/charm.ts';
 import { smoke } from './ui/smoke.ts';
 import { midiPanel } from './ui/midi.ts';
@@ -30,10 +32,8 @@ const db = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
 const RED = '#a3231b', AMBER = '#b8611a', BLUE = '#2c5a80', CREAM = '#6d716f', BLACK = '#17191a';
 const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
-let bpm = LOOP_BPM, demo = true;
-/** A starting balance for the test loop that already sounds like something. */
-const LOOP_MIX: Record<string, number> = { 'ch1.spring': 0.1, 'ch4.echo': 0.18, 'ch4.spring': 0.2, 'ch6.spring': 0.2, 'ch7.echo': 0.35, 'ch7.spring': 0.25, 'ch2.pan': 0.2, 'ch4.pan': 0.3, 'ch5.pan': -0.35, 'ch6.pan': -0.15, 'master.comp': 0.3 };
-const names = [...LOOP_NAMES];
+let bpm = RIDDIMS[0].bpm, preset: string | null = null;
+const names: string[] = new Array(CHANNELS).fill('Empty');
 /** Length of the user's own stem on each channel; 0 is empty. */
 const seconds: number[] = new Array(CHANNELS).fill(0);
 
@@ -75,11 +75,11 @@ async function build() {
   const tap = button('Tap');
   const load = button('Load stems'), newB = button('New'), openB = button('Open'), saveB = button('Save', 'Ctrl S'), expB = button('Export');
   saveB.title = 'Shift-click: save as a new file';
-  const proj = el('span', 'proj', 'Untitled');
+  const picks = riddimPicker(RIDDIMS, (r) => void playRiddim(r), { list: recents, open: (r) => void openRecent(r), forget: (r) => forget(r.id) });
   const picker = el('input'); picker.type = 'file'; picker.accept = 'audio/*'; picker.multiple = true; picker.hidden = true;
   const panic = button('Kill all sound', 'Esc', 'panic');
   const status = el('p', 'status', 'Building the test loop…'); status.setAttribute('role', 'status');
-  top.append(h1, play, rewind, panic, tempoLab, tempo, tap, proj, load, newB, openB, saveB, expB, picker);
+  top.append(h1, play, rewind, panic, tempoLab, tempo, tap, el('span', 'sep'), picks.toggle, load, newB, openB, saveB, expB, picker);
 
   const bar2 = el('div', 'recbar'); bar2.setAttribute('role', 'group'); bar2.setAttribute('aria-label', 'Recording moves');
   const recB = button('Record moves', 'P', 'rec'), undoB = button('Undo pass', 'Ctrl Z', 'small'), redoB = button('Redo', 'Ctrl Y', 'small');
@@ -291,16 +291,18 @@ async function build() {
   const sources: (Source | null)[] = new Array(CHANNELS).fill(null);
   let title = 'Untitled', handle: FileSystemFileHandle | null = null, dirty = false, quiet = true, timer: ReturnType<typeof setTimeout> | undefined;
   const store = await Store.open();
-  const named = (t: string) => { title = t; proj.textContent = `${t}${dirty ? ' (not saved)' : ''}`; proj.title = t; document.title = `${t} · DanskDubber`; };
+  /** Is there anything here the user would miss? Turning knobs on a ready-made riddim does not count. */
+  const worth = () => view.marks.length > 0 || sources.some((x) => x !== null);
+  const named = (t: string) => { title = t; picks.name(t, dirty && worth()); document.title = `${t} · DanskDubber`; };
   /** Something worth saving has changed. */
   function touch() {
     if (quiet) return;
-    if (!dirty) { dirty = true; named(title); }
+    dirty = true; named(title);
     if (store) { clearTimeout(timer); timer = setTimeout(() => void autosave(), 1200); }
   }
   desk.onEdit = touch;
   const snapshot = (file: (c: number, s: Source) => string): Project => ({
-    app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: title, rate: view.rate, bpm, barOne: view.barOne, section: view.section, loop: looping, demo, names: [...names],
+    app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: title, rate: view.rate, bpm, barOne: view.barOne, section: view.section, loop: looping, preset, names: [...names],
     stems: sources.flatMap((s, c) => s ? [{ channel: c, file: file(c, s), original: s.original }] : []),
     controls: Object.fromEntries(PARAMS.filter((d) => d.kind !== 'trigger' && d.kind !== 'hold').map((d) => [d.id, desk.base[PARAM_INDEX.get(d.id)!]])),
     moves: packMoves(desk.lanes),
@@ -328,7 +330,7 @@ async function build() {
         // Without autosave the stems may live inside the file just replaced, so read them from the new one.
         if (!store) { const now = await readZip(await handle.getFile()); sources.forEach((s, c) => { const b = s && now.get(path(c, s)); if (s && b) s.blob = b; }); }
       } else download(zip, file);
-      dirty = false; named(title); void autosave();
+      dirty = false; named(title); void autosave(); if (handle) void remember(handle);
       status.textContent = `Saved ${title}.dub`;
       return true;
     } catch (e) {
@@ -339,21 +341,33 @@ async function build() {
   const download = (b: Blob, name: string) => { const a = el('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   /** True when it is fine to replace what is on the desk. */
   const mayLeave = async () => {
-    if (!dirty) return true;
+    if (!dirty || !worth()) return true;
     const a = await ask('Save your changes?', `${title} has changes that are not in a project file.`, 'Cancel', 'Don’t save', 'Save');
     return a === 'Save' ? save() : a === 'Don’t save';
   };
   /** Put a project on the desk. find: where its stems are. */
+  /** Synthesise a ready-made riddim a stem at a time, so whatever is playing carries on meanwhile. */
+  async function band(id: string): Promise<Stem[]> {
+    const r = riddim(id)!, out: Stem[] = [], it = r.render(view.rate);
+    for (;;) {
+      status.textContent = `${r.name}: ${out.length < CHANNELS ? `bringing in the ${r.stems[out.length].toLowerCase()}` : 'ready'}…`;
+      await new Promise((ok) => setTimeout(ok, 20));
+      const n = it.next(); if (n.done) return out;
+      out.push(compact(n.value, null, view.rate));
+    }
+  }
   async function apply(p: Project, find: (file: string) => Promise<Blob | null | undefined>, stored: boolean) {
-    await halt(); quiet = true; busy = true;
+    busy = true;
     const missing: string[] = [];
     try {
+      const tune = p.preset ? await band(p.preset) : [];
+      await halt(); quiet = true;
       desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); desk.lanes.clear(); done = []; undone = []; desk.panic(); desk.seek(0);
       for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); sources[c] = null; seconds[c] = 0; }
-      demo = p.demo; bpm = view.bpm = p.bpm; tempo.value = String(+bpm.toFixed(1)); view.barOne = p.barOne;
+      preset = p.preset; bpm = view.bpm = p.bpm; tempo.value = String(+bpm.toFixed(1)); view.barOne = p.barOne;
       p.names.forEach((n, c) => { names[c] = n; }); showNames();
       for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, p.controls[d.id] ?? d.def);
-      if (demo) { await new Promise((r) => setTimeout(r, 30)); renderTestLoop(view.rate).forEach((s, c) => desk.stem(c, compact(s, null, view.rate))); }
+      tune.forEach((s, c) => desk.stem(c, s));
       for (const [n, s] of p.stems.entries()) {
         status.textContent = `Loading ${n + 1} of ${p.stems.length}: ${s.original}`;
         try {
@@ -377,7 +391,7 @@ async function build() {
       const p = parseProject(await json.text(), view.rate);
       if (!await mayLeave()) return;
       const note = await apply(p, async (n) => files.get(n), false);
-      handle = h; dirty = !!note; named(f.name.replace(/\.dub$/i, '')); void autosave();
+      handle = h; dirty = !!note; named(f.name.replace(/\.dub$/i, '')); void autosave(); if (h) void remember(h);
       status.textContent = `Opened ${title}.${note}`;
     } catch (e) { status.textContent = `Could not open ${f.name}. ${(e as Error).message}`; }
   }
@@ -390,13 +404,28 @@ async function build() {
       await openProject(await h.getFile(), h);
     } catch { /* closed without choosing */ }
   };
-  const fresh = (): Project => ({ app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: 'Untitled', rate: view.rate, bpm: LOOP_BPM, barOne: 0, section: null, loop: true, demo: true, names: [...LOOP_NAMES], stems: [], controls: { ...LOOP_MIX, 'echo.time': 45000 / LOOP_BPM }, moves: {} });
-  newB.addEventListener('click', async () => { if (busy || !await mayLeave()) return; await apply(fresh(), async () => null, false); handle = null; dirty = false; named('Untitled'); void autosave(); status.textContent = 'New project, with the test loop. Load your own stems to replace it.'; });
+  /** A clean desk: a ready-made riddim with its own settings, or nothing at all. */
+  const fresh = (r: Riddim | null): Project => ({ app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: r?.name ?? 'Untitled', rate: view.rate, bpm: r?.bpm ?? 72, barOne: 0, section: null, loop: !!r, preset: r?.id ?? null,
+    names: r ? [...r.stems] : new Array<string>(CHANNELS).fill('Empty'), stems: [], controls: r ? { ...r.mix, 'echo.time': 60000 / r.bpm * r.echo } : {}, moves: {} });
+  async function playRiddim(r: Riddim) {
+    if (busy || !await mayLeave()) return;
+    const going = desk.playing;
+    await apply(fresh(r), async () => null, false); handle = null; dirty = false; named(r.name); void autosave();
+    status.textContent = `${r.name}. ${r.style}, ${r.bpm} BPM. ${going ? 'Dub it!' : 'Press Space to play.'}`;
+    if (going) { await desk.play(true); showPlay(); }
+  }
+  async function openRecent(r: Recent) {
+    if (busy) return;
+    let f: File;
+    try { f = await reopen(r); } catch (e) { status.textContent = (e as Error).name === 'NotFoundError' ? `${r.name} is no longer where it was saved. Use Open to find it, or take it off the list.` : `Could not open ${r.name}. ${(e as Error).message}`; return; }
+    await openProject(f, r.handle);
+  }
+  newB.addEventListener('click', async () => { if (busy || !await mayLeave()) return; await apply(fresh(null), async () => null, false); handle = null; dirty = false; named('Untitled'); void autosave(); status.textContent = 'Empty desk. Load your stems, or choose a riddim from the list at the top.'; });
   openB.addEventListener('click', () => void open());
   saveB.addEventListener('click', (e) => void save(e.shiftKey));
   expB.addEventListener('click', async () => {
     if (busy) return; await halt();
-    exportDialog(title === 'Untitled' ? 'Untitled dub' : title, async (o, progress, cancelled) => {
+    exportDialog(preset || title === 'Untitled' ? `${title} Dub` : title, async (o, progress, cancelled) => {
       const { blob, seconds: s } = await desk.export(o, progress, cancelled);
       const name = `${[o.artist, o.title].filter(Boolean).join(' - ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Dub'}.${o.format}`;
       download(blob, name);
@@ -451,10 +480,10 @@ async function build() {
     busy = true;
     files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const whole = from < 0 && files.length > 1;
-    if (dirty && (demo ? view.marks.length > 0 : whole)) { busy = false; if (!await mayLeave()) return; busy = true; }
-    if (from < 0) from = whole || demo ? 0 : Math.max(0, seconds.indexOf(0));
+    if (dirty && (preset || whole)) { busy = false; if (!await mayLeave()) return; busy = true; }
+    if (from < 0) from = whole || preset ? 0 : Math.max(0, seconds.indexOf(0));
     const room = files.slice(0, CHANNELS - from), notes: string[] = [], labels = tidyNames(room.map((f) => f.name));
-    let fresh = demo || whole, count = 0;
+    let fresh = !!preset || whole, count = 0;
     for (const [i, f] of room.entries()) {
       status.textContent = `Loading ${i + 1} of ${room.length}: ${f.name}`;
       let stem: Stem;
@@ -462,14 +491,13 @@ async function build() {
       if (fresh) { // only clear the desk once something has actually loaded
         if (desk.playing) { await desk.play(false); showPlay(); }
         for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; sources[c] = null; }
-        if (!demo) { handle = null; named('Untitled'); }
+        handle = null; const was = preset; preset = null;
         desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); done = []; undone = []; view.barOne = 0; setSection(null);
-        if (demo) { // the test loop's own balance would make no sense on other stems
-          for (const d of PARAMS) if (d.id.startsWith('ch')) desk.set(d.id, d.def);
-          desk.set('master.comp', 0);
+        if (was) { // a riddim's own balance would make no sense on other stems
+          for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, d.def);
           setLoop(false);
         }
-        fresh = demo = false; desk.seek(0);
+        fresh = false; desk.seek(0); view.marks = []; named('Untitled');
       }
       seconds[from + i] = stem.seconds; names[from + i] = labels[i]; count++;
       desk.stem(from + i, stem); sources[from + i] = { original: f.name, ...(await keep(f)) };
@@ -557,17 +585,17 @@ async function build() {
   const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); beads.tick(performance.now()); requestAnimationFrame(frame); };
   frame();
 
-  // Pick up where the last visit left off, or start with the test loop
+  // Pick up where the last visit left off, or start with the first riddim
   let note = 'Press Space to play. Press P to record your moves.', restored = false;
   const last = await store?.load().catch(() => null);
   if (last) {
     try {
       const p = parseProject(last, view.rate), missing = await apply(p, (key) => store!.get(key), true);
       dirty = (JSON.parse(last) as { dirty?: boolean }).dirty === true || !!missing; named(p.name); restored = true;
-      if (!p.demo || Object.keys(p.moves).length) note = `Picked up where you left off.${missing} Press New to start afresh.`;
+      if (!p.preset || Object.keys(p.moves).length) note = `Picked up where you left off.${missing} Press New to start afresh.`;
     } catch (e) { console.warn(e); }
   }
-  if (!restored) { await apply(fresh(), async () => null, false); named('Untitled'); }
+  if (!restored) { await apply(fresh(RIDDIMS[0]), async () => null, false); named(RIDDIMS[0].name); note = 'Press Space to play. For another riddim, open the list at the top right.'; }
   if (!store) note += ' Autosave is off here, so remember to save.';
   status.textContent = note;
   lanesChanged();

@@ -1,7 +1,9 @@
 import type { Moves } from '../engine/automation.ts';
+import { riddim } from '../audio/riddims.ts';
 import { CHANNELS, PARAMS, PARAM_INDEX } from '../engine/params.ts';
 
-export const FORMAT = 2;
+/** 2: the Big Knob's steps were corrected. 3: ready-made riddims have ids. */
+export const FORMAT = 3;
 /** Format 1 had twelve positions on the Big Knob. Each goes to the nearest one the real filter has. */
 const STEP_1_TO_2 = [0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10];
 export interface StemRef { channel: number; file: string; original: string }
@@ -9,8 +11,8 @@ export interface Project {
   app: 'DanskDubber'; format: number; version: string; name: string;
   /** Samples per second that all positions are counted in. */
   rate: number; bpm: number; barOne: number; section: { from: number; to: number } | null; loop: boolean;
-  /** True while the built-in test loop is on the desk. */
-  demo: boolean;
+  /** Which ready-made riddim is on the desk, or null for the user's own stems. */
+  preset: string | null;
   names: string[]; stems: StemRef[];
   controls: Record<string, number>;
   moves: Record<string, { t: number[]; v: number[] }>;
@@ -24,6 +26,8 @@ export function parseProject(text: string, rate: number): Project {
   try { p = JSON.parse(text) as Partial<Project>; } catch { throw new Error('The project file is damaged.'); }
   if (!p || p.app !== 'DanskDubber') throw new Error('This is not a DanskDubber project.');
   if (typeof p.format !== 'number' || p.format > FORMAT) throw new Error('This project was made with a newer DanskDubber. Reload the page to get the latest version.');
+  const preset = typeof p.preset === 'string' ? p.preset : (p as { demo?: unknown }).demo === true ? 'one-drop' : null;
+  if (preset && !riddim(preset)) throw new Error('This project uses a riddim that this version does not have. Reload the page to get the latest version.');
   const old = p.format < 2, step = (id: string, v: unknown) => old && id === 'knob.step' && typeof v === 'number' ? STEP_1_TO_2[Math.min(11, Math.max(0, Math.round(v)))] ?? 0 : v;
   const k = rate / num(p.rate, 8000, 384000, rate), time = (x: unknown) => Math.round(num(x, 0, 1e12, 0) * k);
   const controls: Project['controls'] = {}, moves: Project['moves'] = {};
@@ -37,7 +41,7 @@ export function parseProject(text: string, rate: number): Project {
   const s = p.section, from = time(s?.from), to = time(s?.to);
   return {
     app: 'DanskDubber', format: FORMAT, version: String(p.version ?? ''), name: String(p.name ?? 'Untitled').slice(0, 200), rate,
-    bpm: num(p.bpm, 40, 200, 72), barOne: time(p.barOne), section: s && to > from ? { from, to } : null, loop: p.loop !== false, demo: p.demo === true,
+    bpm: num(p.bpm, 40, 200, 72), barOne: time(p.barOne), section: s && to > from ? { from, to } : null, loop: p.loop !== false, preset,
     names: Array.from({ length: CHANNELS }, (_, c) => String(p.names?.[c] ?? 'Empty').slice(0, 200)),
     stems: (Array.isArray(p.stems) ? p.stems : []).filter((x) => Number.isInteger(x?.channel) && x.channel >= 0 && x.channel < CHANNELS && typeof x.file === 'string').map((x) => ({ channel: x.channel, file: x.file, original: String(x.original ?? x.file) })),
     controls, moves,

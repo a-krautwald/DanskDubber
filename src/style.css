@@ -16,7 +16,6 @@ h1 { font: 400 26px/1 'Permanent Marker', cursive; margin-right: 14px; } h1 b { 
 .top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .clock { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
 .tempo { width: 66px; font: inherit; font-size: 16px; padding: 5px 6px; background: var(--box); color: var(--cream); border: 1px solid var(--boxline); border-radius: 2px; user-select: text; }
-.proj { flex: 1; min-width: 60px; text-align: right; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 4px; }
 .transport { display: flex; gap: 12px; align-items: stretch; margin-bottom: 8px; }
 .readout { width: 128px; display: flex; flex-direction: column; justify-content: center; background: var(--box); border: 1px solid var(--boxline); border-radius: 2px; padding: 4px 10px; }
 .readout .cap2 { font-size: 13px; opacity: .8; } .big01 { font-size: 46px; line-height: .95; font-weight: 700; font-variant-numeric: tabular-nums; color: #f0a93a; } .readout .clock { text-align: left; font-size: 18px; }
@@ -27,7 +26,7 @@ h1 { font: 400 26px/1 'Permanent Marker', cursive; margin-right: 14px; } h1 b { 
 .recbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; } .sep { flex: 1; } .cap2 { font-size: 15px; margin-right: 2px; }
 .modes { display: flex; } .modes .btn { border-radius: 0; margin-left: -1px; }
 .foot { margin-top: 10px; display: flex; justify-content: space-between; font-size: 16px; } .ver { display: flex; align-items: center; gap: 10px; } .load { opacity: .8; } .load.high { color: #ff9a8f; opacity: 1; }
-.foot .status, .foot .ver, .proj, .recbar .cap2, .tempoLab { text-shadow: 0 0 5px var(--room), 0 0 5px var(--room), 0 0 9px var(--room); }
+.foot .status, .foot .ver, .recbar .cap2, .tempoLab { text-shadow: 0 0 5px var(--room), 0 0 5px var(--room), 0 0 9px var(--room); }
 .fail { padding: 60px; font-size: 20px; text-align: center; }
 
 /* ---- Buttons: square push buttons, dark until lit ---- */
@@ -163,5 +162,12 @@ dialog { border: 0; padding: 0; margin: auto; color: var(--legend); background: 
 .strip:nth-child(3n + 1) .tape { background-color: #dccd9f; } .strip:nth-child(4n + 2) .tape { background-color: #e3d5ab; }
 
 /* ---- The charm ---- */
-.charm { position: absolute; left: calc(56% - 30px); top: -5px; width: 60px; z-index: 2; pointer-events: none; transform-origin: 50% 2px; will-change: transform; filter: drop-shadow(3px 4px 2px #0009); }
+.charm { position: absolute; left: calc(55.5% - 30px); top: -5px; width: 60px; z-index: 2; pointer-events: none; transform-origin: 50% 2px; will-change: transform; filter: drop-shadow(3px 4px 2px #0009); }
 .charm svg { display: block; width: 100%; overflow: visible; } .charm::before { content: ''; position: absolute; left: 26px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f3dfa0, #8a6a25); box-shadow: 0 1px 2px #000; z-index: 1; }
+
+/* ---- Riddims and projects ---- */
+.top .proj { width: 218px; justify-content: space-between; padding-inline: 11px 9px; font-size: 16px; --off: #4a3413; } .proj > span { overflow: hidden; text-overflow: ellipsis; } .caret { flex: none; border: 5px solid #0000; border-top: 6px solid; translate: 0 3px; }
+.picker { position: fixed; inset: auto; margin: 0; width: 340px; padding: 10px; overflow: auto; color: var(--legend); background: url(./art/paint.webp); border: 1px solid #000; border-top: 7px solid #5a3a25; border-radius: 2px; box-shadow: 0 14px 40px #000c, inset 0 0 0 1px #ffffff17; }
+.picker h3 { font: 600 13px/1 var(--engraved); letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 8px 7px; } .picker h3:not(:first-child) { margin-top: 14px; padding-top: 12px; border-top: 1px solid #ffffff24; } .picker p { font-size: 15px; margin: 0 8px 6px; }
+.pick { flex: 1; min-width: 0; width: 100%; display: grid; gap: 2px; text-align: left; font: 500 15px/1.15 'Barlow Condensed', sans-serif; color: inherit; background: none; border: 0; border-radius: 2px; padding: 7px 8px; cursor: pointer; } .pick b { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pick span { color: #c9c6b8; }
+.pick:hover, .pick:focus-visible { background: #ffffff1f; } .pick.on { box-shadow: inset 3px 0 #f0a93a; } .own { display: flex; align-items: center; } .drop01 { width: 30px; height: 30px; font: 700 20px/1 sans-serif; color: var(--dim); background: none; border: 0; cursor: pointer; } .drop01:hover { color: #fff; }

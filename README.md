@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Version 1.4.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.5.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -47,6 +47,10 @@ Drag on the timeline to select bars for looping, punching in or clearing. Every 
 ## MIDI controllers
 
 Press B (or **Map MIDI**), allow MIDI in Chrome, click a control on the desk, then move a knob, fader or pad. Esc finishes. Knobs, faders, buttons, pitch-bend faders and endless knobs are supported, and the transport buttons can be mapped too. Mappings are kept in the browser, not in the project.
+
+## Riddims
+
+The list at the top right holds ready-made riddims to dub, each with its own settings, and the projects you have saved. The riddims are original tunes, synthesised in the browser by `src/audio/riddims.ts`. Saved moves are timed against them, so a published riddim must not be changed.
 
 ## Projects and export
 
