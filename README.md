@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Version 1.0.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.1.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -20,6 +20,7 @@ Built for desktop Chrome with mouse and keyboard. Everything runs in the browser
 | X | Kick the spring tank |
 | C (hold) | Siren |
 | V | Phaser in or out |
+| B | Map a MIDI controller |
 | ? | Show all keys |
 | , and . | Step the Big Knob down and up |
 | Esc | Kill all ringing sound |
@@ -40,6 +41,10 @@ Arm the channels to record with the red buttons (Shift-click arms only that one)
 - **Write** replaces everything on the armed channels.
 
 Drag on the timeline to select bars for looping, punching in or clearing. Every run is a pass that can be undone.
+
+## MIDI controllers
+
+Press B (or **Map MIDI**), allow MIDI in Chrome, click a control on the desk, then move a knob, fader or pad. Esc finishes. Knobs, faders, buttons, pitch-bend faders and endless knobs are supported, and the transport buttons can be mapped too. Mappings are kept in the browser, not in the project.
 
 ## Projects and export
 

@@ -48,7 +48,7 @@ const KEYS: [string, [string, string][]][] = [
   ['Channels', [['1 to 8', 'Mute'], ['Q to I', 'Hold: throw into the echo'], ['A to K', 'Hold: throw into the spring']]],
   ['Effects', [['9, 0', 'Mute echo, spring return'], ['Z', 'Hold: echo runs away'], ['X', 'Kick the spring tank'], ['C', 'Hold: siren'], ['V', 'Phaser in or out'], [', and .', 'Step the hi pass filter']]],
   ['Recording', [['P', 'Record moves'], ['N, M', 'Section starts, ends here'], ['O', 'Punch: record only in the section'], ['Ctrl Z, Ctrl Y', 'Undo, redo a pass']]],
-  ['Project', [['Ctrl S', 'Save'], ['Ctrl O', 'Open'], ['?', 'This list']]],
+  ['Project', [['Ctrl S', 'Save'], ['Ctrl O', 'Open'], ['B', 'Map a MIDI controller'], ['?', 'This list']]],
   ['Mouse', [['Drag', 'Turn a knob, up and down'], ['Shift-drag', 'Finer'], ['Double-click', 'Back to normal'], ['Shift-click', 'On a red arm button: only that one']]],
 ];
 export function keysDialog() {

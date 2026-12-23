@@ -145,3 +145,15 @@ dialog { border: 0; padding: 0; margin: auto; background: var(--panel); color: v
 }
 @media (min-width: 1640px) { .siren { width: 196px; } }
 @media (max-height: 860px) { #app { zoom: .89; } }
+
+/* Conquering lion wallpaper */
+body { background: #14211d url(./lion.svg) calc(50% + 114px) 0 / 435px 311px; }
+.foot .status, .foot .ver, .proj, .recbar .cap2, .tempoLab { text-shadow: 0 0 5px #14211d, 0 0 5px #14211d, 0 0 9px #14211d; }
+/* MIDI */
+.lamp { width: 8px; height: 8px; border-radius: 50%; background: #0005; } .lamp.on { background: #43c04a; box-shadow: 0 0 6px #43c04a; }
+.maplayer { position: absolute; inset: 0 auto auto 0; z-index: 5; }
+.maptile { position: absolute; display: grid; place-items: center; padding: 0; border: 2px solid #1c4f86; background: #7fc0ff4d; color: #fff; font: 700 14px/1 'Barlow Condensed', sans-serif; cursor: pointer; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
+.maptile:hover { background: #7fc0ff99; } .maptile.has { background: #1c4f86d9; border-color: #a9d4ff; } .maptile.sel { background: #f0a93ad9; border-color: #fff; color: #101715; text-shadow: none; font-size: 17px; animation: wait 1s infinite alternate; } .maptile.hit { background: #43c04a; }
+@keyframes wait { to { background: #f0a93a80; } } @media (prefers-reduced-motion: reduce) { .maptile.sel { animation: none; } }
+.maphead { display: flex; align-items: center; gap: 18px; margin-bottom: 6px; } .maphead h2 { margin: 0; margin-right: auto; } .tick { display: flex; align-items: center; gap: 6px; font-size: 15px; cursor: pointer; } .tick input { width: 16px; height: 16px; accent-color: #f0a93a; } .mapping p { font-size: 15px; margin-bottom: 8px; }
+.maprow { grid-template-columns: 200px 130px 1fr 180px auto; font-size: 15px; } .maprow .name { font: inherit; color: inherit; background: none; border: 0; text-align: left; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; } .maprow .where { padding: 4px 6px; } .maprow.sel { background: #f0a93a33; } .maprow .where:disabled { opacity: .5; } .dev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

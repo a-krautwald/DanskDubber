@@ -13,6 +13,7 @@ import { ask, exportDialog, keysDialog } from './ui/dialogs.ts';
 import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
+import { midiPanel } from './ui/midi.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
 import { timeline, type Section, type View } from './ui/timeline.ts';
 
@@ -173,7 +174,7 @@ async function build() {
   desk.watch('echo.time', lightDivs);
 
   const spring = el('section', 'unit');
-  const kick = button('Kick the tank', 'X', 'wide');
+  const kick = button('Kick the tank', 'X', 'wide'); kick.dataset.id = 'spring.kick';
   const doKick = () => { void desk.kick(); kick.classList.add('on'); setTimeout(() => kick.classList.remove('on'), 120); };
   kick.addEventListener('pointerdown', (e) => { if (!e.button) doKick(); });
   kick.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat) doKick(); });
@@ -412,11 +413,21 @@ async function build() {
   };
   tempo.addEventListener('change', () => { setBpm(Number(tempo.value)); tempo.value = String(+bpm.toFixed(1)); });
   let taps: number[] = [];
-  tap.addEventListener('pointerdown', () => {
+  const doTap = () => {
     const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2000) taps = [];
     taps.push(t); taps = taps.slice(-9);
     if (taps.length > 2) { setBpm(60000 * (taps.length - 1) / (t - taps[0])); tempo.value = bpm.toFixed(1); }
-  });
+  };
+  tap.addEventListener('pointerdown', doTap);
+
+  // MIDI
+  const midi = midiPanel(app, { get: (id) => desk.get(id), set: (id, v) => { if (id === 'spring.kick') doKick(); else desk.set(id, v); }, brush: (id, v) => desk.brush(id, v), touch: (id, on, sticky) => desk.touch(id, on, sticky),
+    act: (n) => { void desk.ctx.resume(); setTimeout(() => { if (desk.ctx.state !== 'running') status.textContent = 'Click anywhere on the page once to wake the sound. Chrome asks for that after each reload.'; }, 200); ({ play: playStop, start: () => desk.seek(0), stop: () => desk.panic(), tap: doTap, rec: () => setRec(!recording), undo, redo, from: setFrom, to: setTo, loop: () => setLoop(!looping), punch: setPunch } as Record<string, () => void>)[n]?.(); },
+  }, {
+    play: { node: play, name: 'Play or stop' }, start: { node: rewind, name: 'To start' }, stop: { node: panic, name: 'Kill all sound' }, tap: { node: tap, name: 'Tap tempo' }, rec: { node: recB, name: 'Record moves' }, undo: { node: undoB, name: 'Undo pass' }, redo: { node: redoB, name: 'Redo' },
+    from: { node: fromB, name: 'Section start' }, to: { node: toB, name: 'Section end' }, loop: { node: loop, name: 'Loop' }, punch: { node: punchB, name: 'Punch' },
+  }, (i) => moveName(i, names), (t) => { status.textContent = t; });
+  redoB.after(midi.toggle); foot.after(midi.node);
 
   // Loading stems
   load.addEventListener('click', () => { pickFor = -1; picker.multiple = true; picker.click(); });
@@ -491,6 +502,7 @@ async function build() {
     else if (e.code === 'KeyP') setRec(!recording);
     else if (e.key === '?') keysDialog();
     else if (e.code === 'KeyV') flip('phaser.on');
+    else if (e.code === 'KeyB') midi.flip();
     else if (e.code === 'KeyO') setPunch();
     else if (e.code === 'KeyN') setFrom();
     else if (e.code === 'KeyM') setTo();
@@ -527,7 +539,7 @@ async function build() {
     if (n !== view.length) { view.length = n; refit = true; if (n && view.section && view.section.to > n) setSection(null); }
     if (refit && n && !busy) { refit = false; line.fit(); }
   };
-  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); requestAnimationFrame(frame); };
+  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); requestAnimationFrame(frame); };
   frame();
 
   // Pick up where the last visit left off, or start with the test loop
