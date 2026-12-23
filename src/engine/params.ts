@@ -1,0 +1,61 @@
+// Every control on the desk, described once. The UI, the engine and (later)
+// automation and MIDI all address controls by these ids.
+export const CHANNELS = 5;
+
+export interface ParamDef {
+  id: string;
+  min: number;
+  max: number;
+  def: number;
+  /** smoothing time in ms inside the engine; 0 = jump */
+  smooth: number;
+}
+
+const defs: ParamDef[] = [];
+const p = (id: string, min: number, max: number, def: number, smooth = 8) => defs.push({ id, min, max, def, smooth });
+
+for (let c = 0; c < CHANNELS; c++) {
+  p(`ch${c}.low`, -15, 15, 0, 15);
+  p(`ch${c}.mid`, -15, 15, 0, 15);
+  p(`ch${c}.high`, -15, 15, 0, 15);
+  p(`ch${c}.echo`, 0, 1, 0);
+  p(`ch${c}.spring`, 0, 1, 0);
+  p(`ch${c}.echoThrow`, 0, 1, 0, 3);
+  p(`ch${c}.springThrow`, 0, 1, 0, 3);
+  p(`ch${c}.pre`, 0, 1, 0, 5);
+  p(`ch${c}.pan`, -1, 1, 0);
+  p(`ch${c}.mute`, 0, 1, 0, 2);
+  p(`ch${c}.solo`, 0, 1, 0, 0);
+  p(`ch${c}.fader`, 0, 1, 0.75);
+}
+p('echo.time', 60, 1500, 625, 0); // glides like tape inside the echo itself
+p('echo.feedback', 0, 1.2, 0.5);
+p('echo.push', 0, 1, 0, 20);
+p('echo.tone', 800, 8000, 3200, 20);
+p('echo.wow', 0, 1, 0.3, 50);
+p('echo.level', 0, 1, 0.75);
+p('echo.mute', 0, 1, 0, 2);
+p('echo.toSpring', 0, 1, 0.15);
+p('spring.decay', 0, 1, 0.55, 20);
+p('spring.tone', 0, 1, 0.6, 20);
+p('spring.level', 0, 1, 0.75);
+p('spring.mute', 0, 1, 0, 2);
+p('spring.toEcho', 0, 1, 0);
+p('knob.step', 0, 11, 0, 0);
+p('knob.res', 0, 1, 0.35, 20);
+p('knob.assign', 0, CHANNELS + 1, CHANNELS, 0); // channels, then master, then echo return
+p('master.drive', 0, 1, 0.25, 20);
+p('master.fader', 0, 1, 0.75);
+
+export const PARAMS: readonly ParamDef[] = defs;
+export const PARAM_INDEX: ReadonlyMap<string, number> = new Map(defs.map((d, i) => [d.id, i]));
+
+/** Fader position to gain: 0.75 is unity, the top is +10 dB, the bottom is silence. */
+export function faderGain(x: number): number {
+  if (x <= 0) return 0;
+  const db = x >= 0.75 ? (x - 0.75) * 40 : x >= 0.25 ? (x - 0.75) * 60 : -30 - (0.25 - x) * 160;
+  return Math.pow(10, db / 20) * Math.min(1, x * 40);
+}
+
+/** Big Knob corner frequencies in Hz. Position 0 is "out". */
+export const KNOB_STEPS = [0, 70, 100, 150, 250, 500, 1000, 1500, 2000, 3000, 5000, 7500];

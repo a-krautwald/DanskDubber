@@ -1,0 +1,21 @@
+{
+  "name": "danskdubber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A dub mixing desk in the browser",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "build": "tsc --noEmit && vite build",
+    "single": "npm run build && node scripts/single-file.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}
