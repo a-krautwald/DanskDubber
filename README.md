@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, and sweep the mix with a big stepped high-pass filter.
 
-**Status: 0.1.1, sound prototype.** Automation overdubbing, saving projects and MP3 export come next.
+**Status: 0.2.0, playable 8-channel desk.** Automation overdubbing, saving projects and MP3 export come next.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -11,10 +11,11 @@ Built for desktop Chrome with mouse and keyboard. Everything runs in the browser
 | Key | Does |
 |---|---|
 | Space / Home | Play or stop / back to the start |
-| 1 to 5 | Mute channels |
-| 6, 7 | Mute the echo and spring returns |
-| Q W E R T (hold) | Throw channel 1 to 5 into the echo, even when muted |
-| A S D F G (hold) | Throw channel 1 to 5 into the spring, even when muted |
+| 1 to 8 | Mute channels |
+| 9, 0 | Mute the echo and spring returns |
+| Q W E R T Y U I (hold) | Throw channel 1 to 8 into the echo, even when muted |
+| L | Loop on or off |
+| A S D F G H J K (hold) | Throw channel 1 to 8 into the spring, even when muted |
 | Z (hold) | Push the echo into runaway feedback |
 | X | Kick the spring tank |
 | , and . | Step the Big Knob down and up |

@@ -1,9 +1,9 @@
 import workletUrl from '../engine/worklet.ts?worker&url';
 import type { ToEngine } from '../engine/worklet.ts';
+import { compact, type Stem } from './compact.ts';
 import { PARAMS, PARAM_INDEX } from '../engine/params.ts';
 
-export interface Report { meters: number[]; pos: number; length: number }
-
+export interface Report { meters: number[]; pos: number; length: number; ended: boolean; load?: number }
 /** Talks to the audio thread, and is the single route by which any control changes. */
 export class Desk {
   readonly ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -39,13 +39,15 @@ export class Desk {
   }
   async play(on: boolean) { if (on) await this.ctx.resume(); this.playing = on; this.send({ t: 'play', on }); }
   async kick() { await this.ctx.resume(); this.send({ t: 'kick' }); }
+  loop(on: boolean) { this.send({ t: 'loop', on }); }
   seek(pos: number) { this.send({ t: 'seek', pos }); }
   panic() { this.send({ t: 'panic' }); }
-  stem(ch: number, L: Float32Array | null, R: Float32Array | null = null) {
-    this.send({ t: 'stem', ch, L, R }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
+  stem(ch: number, s: Stem | null) {
+    const L = s?.L ?? null, R = s?.R ?? null;
+    this.send({ t: 'stem', ch, L, R, scale: s?.scale ?? 1 }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
   }
-  async decode(f: File): Promise<{ L: Float32Array; R: Float32Array | null }> {
+  async decode(f: File): Promise<Stem> {
     const b = await this.ctx.decodeAudioData(await f.arrayBuffer());
-    return { L: b.getChannelData(0).slice(), R: b.numberOfChannels > 1 ? b.getChannelData(1).slice() : null };
+    return compact(b.getChannelData(0), b.numberOfChannels > 1 ? b.getChannelData(1) : null, b.sampleRate);
   }
 }

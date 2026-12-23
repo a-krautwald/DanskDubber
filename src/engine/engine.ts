@@ -29,13 +29,25 @@ class BigKnob {
   reset() { for (const f of [...this.a, ...this.b]) f.reset(); }
 }
 
+export type Samples = Float32Array | Int16Array;
+
 interface Strip {
-  L: Float32Array | null; R: Float32Array | null;
+  L: Samples | null; R: Samples | null; scale: number;
+  sweep: Svf[]; sweepMix: number; sweepHigh: boolean; trim: number; trimNow: number; solo01: number;
   eq: Biquad[][]; // [side][band]
-  gain: number; panL: number; panR: number; peak: number;
+  gain: Ramp; panL: Ramp; panR: Ramp;
+  trimAt: number; filterAt: number;
   low: number; mid: number; high: number; echo: number; spring: number; echoThrow: number; springThrow: number;
   pre: number; pan: number; mute: number; solo: number; fader: number;
   db: [number, number, number];
+}
+
+/** Glides in a straight line between housekeeping ticks, so moving a fader never steps. */
+class Ramp {
+  v: number; private d = 0; private to: number;
+  constructor(v: number) { this.v = this.to = v; }
+  aim(x: number) { this.v = this.to; this.to = x; this.d = (x - this.v) / 32; }
+  step() { this.v += this.d; }
 }
 
 /**
@@ -45,6 +57,10 @@ interface Strip {
 export class Engine {
   readonly fs: number;
   playing = false;
+  /** Go round again at the end; otherwise stop there and let the echoes ring out. */
+  loop = true;
+  /** Set when playback stopped by itself at the end. */
+  ended = false;
   pos = 0;
   length = 0;
   /** Highest level since last read: channels, echo, spring, master left, master right. */
@@ -53,7 +69,9 @@ export class Engine {
   private target = new Float64Array(PARAMS.length);
   private value = new Float64Array(PARAMS.length);
   private coef = new Float64Array(PARAMS.length);
+  private moving = new Set<number>();
   private strips: Strip[] = [];
+  private soloNow = new Float64Array(CHANNELS).fill(1);
   private echo: TapeEcho;
   private spring: SpringReverb;
   private knob = new BigKnob();
@@ -62,8 +80,7 @@ export class Engine {
   private clock = 0;
   private run = 0;
   private runCoef: number;
-  private soloGain = new Float64Array(CHANNELS).fill(1);
-  private echoGain = 0; private springGain = 0; private masterGain = 0;
+  private echoGain = new Ramp(0); private springGain = new Ramp(0); private masterGain = new Ramp(0);
   private limiter = 1;
   private limAttack: number; private limRelease: number;
   private ahead = [new Float32Array(64), new Float32Array(64)];
@@ -85,7 +102,8 @@ export class Engine {
       const at = (n: string) => idx(`ch${c}.${n}`);
       const band = () => [new Biquad(), new Biquad(), new Biquad()];
       this.strips.push({
-        L: null, R: null, eq: [band(), band()], gain: 0, panL: 1, panR: 1, peak: 0,
+        L: null, R: null, eq: [band(), band()], gain: new Ramp(0), panL: new Ramp(1), panR: new Ramp(1),
+        scale: 1, sweep: [new Svf(), new Svf()], sweepMix: 0, sweepHigh: false, trim: 1, trimNow: 1, solo01: 1, trimAt: at('gain'), filterAt: at('filter'),
         low: at('low'), mid: at('mid'), high: at('high'), echo: at('echo'), spring: at('spring'),
         echoThrow: at('echoThrow'), springThrow: at('springThrow'), pre: at('pre'), pan: at('pan'),
         mute: at('mute'), solo: at('solo'), fader: at('fader'), db: [NaN, NaN, NaN],
@@ -101,12 +119,15 @@ export class Engine {
   set(id: string, v: number) { this.setIndex(idx(id), v); }
   setIndex(i: number, v: number) {
     const d = PARAMS[i];
-    if (d && Number.isFinite(v)) this.target[i] = Math.min(d.max, Math.max(d.min, v));
+    if (!d || !Number.isFinite(v)) return;
+    this.target[i] = Math.min(d.max, Math.max(d.min, v));
+    this.moving.add(i);
   }
-  setStem(ch: number, L: Float32Array | null, R: Float32Array | null = null) {
+  /** scale turns stored samples back into levels, so 16-bit stems use their whole range. */
+  setStem(ch: number, L: Samples | null, R: Samples | null = null, scale = 1) {
     const s = this.strips[ch];
     if (!s) return;
-    s.L = L; s.R = R;
+    s.L = L; s.R = R; s.scale = scale;
     this.length = Math.max(0, ...this.strips.map((t) => t.L?.length ?? 0));
     if (this.pos >= this.length) this.pos = 0;
   }
@@ -118,8 +139,9 @@ export class Engine {
   /** Slower housekeeping: filter shapes and fader curves, every 32 samples. */
   private control() {
     const v = this.value, fs = this.fs, I = this.I;
+    for (const i of this.moving) if (Math.abs(this.target[i] - v[i]) < 1e-7) { v[i] = this.target[i]; this.moving.delete(i); }
     const anySolo = this.strips.some((s) => this.target[s.solo] > 0.5);
-    this.strips.forEach((s, c) => {
+    this.strips.forEach((s) => {
       const db: [number, number, number] = [v[s.low], v[s.mid], v[s.high]];
       if (Math.abs(db[0] - s.db[0]) + Math.abs(db[1] - s.db[1]) + Math.abs(db[2] - s.db[2]) > 0.001 || Number.isNaN(s.db[0])) {
         for (const side of s.eq) {
@@ -127,17 +149,25 @@ export class Engine {
         }
         s.db = db;
       }
-      s.gain = faderGain(v[s.fader]);
+      s.gain.aim(faderGain(v[s.fader]));
+      s.trim = Math.pow(10, v[s.trimAt] / 20);
+      const f = v[s.filterAt], amt = Math.abs(f);
+      s.sweepMix = Math.min(1, Math.max(0, (amt - 0.02) / 0.04));
+      if (s.sweepMix > 0) {
+        s.sweepHigh = f > 0;
+        const hz = f > 0 ? 25 * Math.pow(240, amt) : 18000 * Math.pow(1 / 90, amt);
+        for (const x of s.sweep) x.set(hz, 0.9, fs);
+      }
       const p = v[s.pan];
-      s.panL = p > 0 ? Math.cos(p * Math.PI / 2) : 1;
-      s.panR = p < 0 ? Math.cos(p * Math.PI / 2) : 1;
-      this.soloGain[c] = !anySolo || this.target[s.solo] > 0.5 ? 1 : 0;
+      s.panL.aim(p > 0 ? Math.cos(p * Math.PI / 2) : 1);
+      s.panR.aim(p < 0 ? Math.cos(p * Math.PI / 2) : 1);
+      s.solo01 = !anySolo || this.target[s.solo] > 0.5 ? 1 : 0;
     });
     this.echo.tone(v[I.etone]);
     this.spring.set(v[I.dec], v[I.stone]);
-    this.echoGain = faderGain(v[I.elev]);
-    this.springGain = faderGain(v[I.slev]);
-    this.masterGain = faderGain(v[I.mfad]);
+    this.echoGain.aim(faderGain(v[I.elev]));
+    this.springGain.aim(faderGain(v[I.slev]));
+    this.masterGain.aim(faderGain(v[I.mfad]));
     const step = Math.round(v[I.kstep]), at = Math.round(v[I.kass]);
     if (at !== this.knobAt) { this.knobAt = at; this.knob.reset(); }
     const key = step * 1000 + v[I.kres];
@@ -145,33 +175,45 @@ export class Engine {
   }
 
   process(outL: Float32Array, outR: Float32Array, n = outL.length) {
-    const v = this.value, t = this.target, co = this.coef, I = this.I, m = this.meters, P = v.length;
+    const v = this.value, t = this.target, co = this.coef, I = this.I, m = this.meters, moving = this.moving, solo = this.soloNow;
     for (let i = 0; i < n; i++) {
-      for (let k = 0; k < P; k++) v[k] += co[k] * (t[k] - v[k]);
+      for (const k of moving) v[k] += co[k] * (t[k] - v[k]);
       if ((this.clock++ & 31) === 0) this.control();
 
+      this.echoGain.step(); this.springGain.step(); this.masterGain.step();
       this.run += this.runCoef * ((this.playing ? 1 : 0) - this.run);
       const sounding = this.length > 0 && (this.playing || this.run > 1e-4);
       let mixL = 0, mixR = 0, toEcho = 0, toSpring = 0;
 
       for (let c = 0; c < CHANNELS; c++) {
         const s = this.strips[c], stereo = s.R !== null;
+        s.gain.step(); s.panL.step(); s.panR.step();
+        solo[c] += this.runCoef * (s.solo01 - solo[c]);
+        if (!s.L) continue;
         let l = 0, r = 0;
         if (sounding && s.L && this.pos < s.L.length) {
-          l = s.L[this.pos] * this.run;
-          r = stereo ? s.R![this.pos] * this.run : l;
+          const g0 = this.run * s.scale;
+          l = s.L[this.pos] * g0;
+          r = stereo ? s.R![this.pos] * g0 : l;
         }
+        s.trimNow += 0.002 * (s.trim - s.trimNow);
+        l *= s.trimNow; r *= s.trimNow;
         const eL = s.eq[0], eR = s.eq[1];
         l = eL[2].tick(eL[1].tick(eL[0].tick(l)));
         r = stereo ? eR[2].tick(eR[1].tick(eR[0].tick(r))) : l;
+        if (s.sweepMix > 0) {
+          const [a, b] = s.sweep;
+          a.tick(l); l += s.sweepMix * ((s.sweepHigh ? a.high : a.low) - l);
+          if (stereo) { b.tick(r); r += s.sweepMix * ((s.sweepHigh ? b.high : b.low) - r); } else r = l;
+        }
         if (this.knobAt === c) { l = this.knob.tick(l, 0); r = stereo ? this.knob.tick(r, 1) : l; }
 
-        const open = (1 - v[s.mute]) * this.soloGain[c], g = s.gain * open;
+        const open = (1 - v[s.mute]) * solo[c], g = s.gain.v * open;
         const pre = (l + r) * 0.5, tap = pre * (v[s.pre] + (1 - v[s.pre]) * g);
         // A throw is taken before the mute and fader, so a silent channel can still be flung into the echo.
         toEcho += tap * v[s.echo] + (pre - tap * v[s.echo]) * v[s.echoThrow];
         toSpring += tap * v[s.spring] + (pre - tap * v[s.spring]) * v[s.springThrow];
-        l *= g * s.panL; r *= g * s.panR;
+        l *= g * s.panL.v; r *= g * s.panR.v;
         mixL += l; mixR += r;
         const a = Math.max(Math.abs(l), Math.abs(r)); if (a > m[c]) m[c] = a;
       }
@@ -182,14 +224,14 @@ export class Engine {
       let e = this.echo.tick(toEcho + sprMono * v[I.s2e], t[I.time], fb, v[I.wow]) * (1 - v[I.emute]);
       if (this.knobAt === CHANNELS + 1) e = this.knob.tick(e, 0);
       this.spring.tick(toSpring + e * v[I.e2s]);
-      const eg = e * this.echoGain, sg = this.springGain * (1 - v[I.smute]);
+      const eg = e * this.echoGain.v, sg = this.springGain.v * (1 - v[I.smute]);
       const sl = this.spring.outL * sg, sr = this.spring.outR * sg;
       if (Math.abs(eg) > m[CHANNELS]) m[CHANNELS] = Math.abs(eg);
       const sa = Math.max(Math.abs(sl), Math.abs(sr)); if (sa > m[CHANNELS + 1]) m[CHANNELS + 1] = sa;
       mixL += eg + sl; mixR += eg + sr;
 
       if (this.knobAt === CHANNELS) { mixL = this.knob.tick(mixL, 0); mixR = this.knob.tick(mixR, 1); }
-      const d = 1 + 3 * v[I.drive], mg = this.masterGain * 1.15 / Math.sqrt(d);
+      const d = 1 + 3 * v[I.drive], mg = this.masterGain.v * 1.15 / Math.sqrt(d);
       mixL = Math.tanh(mixL * 0.7 * d) * mg;
       mixR = Math.tanh(mixR * 0.7 * d) * mg;
 
@@ -204,7 +246,10 @@ export class Engine {
       if (Math.abs(oL) > m[CHANNELS + 2]) m[CHANNELS + 2] = Math.abs(oL);
       if (Math.abs(oR) > m[CHANNELS + 3]) m[CHANNELS + 3] = Math.abs(oR);
 
-      if (sounding && ++this.pos >= this.length) this.pos = 0;
+      if (sounding && ++this.pos >= this.length) {
+        this.pos = 0;
+        if (!this.loop && this.playing) { this.playing = false; this.run = 0; this.ended = true; }
+      }
     }
   }
 }

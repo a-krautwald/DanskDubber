@@ -3,8 +3,9 @@ import '@fontsource/barlow-condensed/latin-700.css';
 import '@fontsource/permanent-marker/latin-400.css';
 import './style.css';
 import { Desk } from './audio/host.ts';
+import { compact, type Stem } from './audio/compact.ts';
 import { LOOP_BPM, LOOP_NAMES, renderTestLoop } from './audio/testloop.ts';
-import { CHANNELS, KNOB_STEPS } from './engine/params.ts';
+import { CHANNELS, KNOB_STEPS, PARAMS } from './engine/params.ts';
 import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
 
 declare const __VERSION__: string;
@@ -13,10 +14,23 @@ const app = document.querySelector<HTMLElement>('#app')!;
 const pct = (v: number) => `${Math.round(v * 100)}`;
 const db = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
 const RED = '#b3261e', AMBER = '#d98e1f', BLUE = '#2f6f9f', CREAM = '#e9dfc4', BLACK = '#23282a';
-const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G'];
+const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
 let bpm = LOOP_BPM, length = 0, demo = true;
 const names = [...LOOP_NAMES];
+/** Length of the user's own stem on each channel; 0 is empty. */
+const seconds: number[] = new Array(CHANNELS).fill(0);
+
+/** "Song_01_Kick.wav", "Song_02_Bass.wav" become "Kick", "Bass". */
+function tidyNames(files: string[]): string[] {
+  const base = files.map((f) => f.replace(/\.[^.]+$/, ''));
+  let cut = 0;
+  if (base.length > 1) {
+    while (base.every((b) => b[cut] !== undefined && b[cut].toLowerCase() === base[0][cut].toLowerCase())) cut++;
+    while (cut > 0 && !/[\s_\-.]/.test(base[0][cut - 1])) cut--;
+  }
+  return base.map((b) => b.slice(cut).replace(/^[\d\s_\-.]+(?=\D)/, '').replace(/_/g, ' ').trim() || b);
+}
 const meters: ReturnType<typeof vu>[] = [];
 
 function group(title: string, ...kids: HTMLElement[]) {
@@ -30,6 +44,7 @@ async function build() {
   const h1 = el('h1'); h1.append('Dansk', el('b', '', 'Dubber'));
   const play = button('Play', 'Space', 'play');
   const rewind = button('To start', 'Home');
+  const loop = button('Loop', 'L', 'small');
   const clock = el('output', 'clock', '0:00');
   const bar = el('input', 'bar'); bar.type = 'range'; bar.min = '0'; bar.max = '1000'; bar.value = '0'; bar.setAttribute('aria-label', 'Position');
   const tempo = el('input', 'tempo'); tempo.type = 'number'; tempo.min = '40'; tempo.max = '200'; tempo.step = '0.1'; tempo.value = String(bpm); tempo.id = 'bpm';
@@ -39,12 +54,12 @@ async function build() {
   const picker = el('input'); picker.type = 'file'; picker.accept = 'audio/*'; picker.multiple = true; picker.hidden = true;
   const panic = button('Kill all sound', 'Esc', 'panic');
   const status = el('p', 'status', 'Building the test loop…'); status.setAttribute('role', 'status');
-  top.append(h1, play, rewind, clock, bar, tempoLab, tempo, tap, load, picker, panic);
+  top.append(h1, play, rewind, loop, clock, bar, tempoLab, tempo, tap, load, picker, panic);
 
   const main = el('main', 'desk');
   const strips = el('section', 'strips'); strips.setAttribute('aria-label', 'Channels');
   const tapes: HTMLElement[] = [];
-  let pickFor = 0;
+  let pickFor = -1;
 
   for (let c = 0; c < CHANNELS; c++) {
     const id = (n: string) => `ch${c}.${n}`, nm = () => `Channel ${c + 1}`;
@@ -54,7 +69,11 @@ async function build() {
     tape.addEventListener('click', () => { pickFor = c; picker.multiple = false; picker.click(); });
     tapes.push(tape);
     s.append(m.node,
-      group('Tone', row(
+      group('', row(
+        knob(desk, id('gain'), { label: 'Gain', name: `${nm()} input gain`, colour: RED, format: db }),
+        knob(desk, id('filter'), { label: 'Filter', name: `${nm()} filter`, colour: CREAM, format: (v) => Math.abs(v) < 0.02 ? 'Off' : `${v < 0 ? 'Lo pass' : 'Hi pass'} ${Math.round(Math.abs(v) * 100)}` }),
+        knob(desk, id('pan'), { label: 'Pan', name: `${nm()} pan`, colour: CREAM, format: (v) => Math.abs(v) < 0.02 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.round(Math.abs(v) * 100)}` }))),
+      group('', row(
         knob(desk, id('low'), { label: 'Low', name: `${nm()} low`, colour: BLACK, format: db }),
         knob(desk, id('mid'), { label: 'Mid', name: `${nm()} mid`, colour: BLACK, format: db }),
         knob(desk, id('high'), { label: 'High', name: `${nm()} high`, colour: BLACK, format: db }))),
@@ -62,8 +81,7 @@ async function build() {
         momentary(desk, id('echoThrow'), 'Throw', `${nm()} throw into echo`, ECHO_KEYS[c], 'throw amber'))),
       group('Spring', row(knob(desk, id('spring'), { label: 'Send', name: `${nm()} spring send`, colour: BLUE, size: 'mid', format: pct }),
         momentary(desk, id('springThrow'), 'Throw', `${nm()} throw into spring`, SPRING_KEYS[c], 'throw blue'))),
-      row(knob(desk, id('pan'), { label: 'Pan', name: `${nm()} pan`, colour: CREAM, format: (v) => Math.abs(v) < 0.02 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.round(Math.abs(v) * 100)}` }),
-        toggle(desk, id('pre'), 'Pre', `${nm()} sends ignore mute and fader`, '', 'small'),
+      row(toggle(desk, id('pre'), 'Pre', `${nm()} sends ignore mute and fader`, '', 'small'),
         toggle(desk, id('solo'), 'Solo', `${nm()} solo`, '', 'small solo')),
       toggle(desk, id('mute'), 'Mute', `${nm()} mute`, String(c + 1), 'mute'),
       fader(desk, id('fader'), `${nm()} fader`), tape);
@@ -81,7 +99,7 @@ async function build() {
       toggle(desk, `${key}.mute`, 'Mute', `${title} mute`, muteKey, 'mute'), fader(desk, `${key}.level`, `${title} level`), el('div', 'dymo', title));
     return s;
   };
-  strips.append(ret('Echo', 'echo', 'spring', 'echo.toSpring', BLUE, '6'), ret('Spring', 'spring', 'echo', 'spring.toEcho', AMBER, '7'));
+  strips.append(ret('Echo', 'echo', 'spring', 'echo.toSpring', BLUE, '9'), ret('Spring', 'spring', 'echo', 'spring.toEcho', AMBER, '0'));
 
   // Effects rack
   const rack = el('section', 'rack'); rack.setAttribute('aria-label', 'Effects');
@@ -128,13 +146,18 @@ async function build() {
     knob(desk, 'master.fader', { label: 'Volume', name: 'Master volume', colour: CREAM, size: 'large', format: pct })));
   rack.append(big, echo, spring, master);
   main.append(strips, rack);
-  const foot = el('footer', 'foot'); foot.append(status, el('p', 'ver', `Sound prototype ${__VERSION__}`));
+  const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); ver.append(load01, `Version ${__VERSION__}`);
+  foot.append(status, ver);
   app.replaceChildren(top, main, foot);
 
   // Transport behaviour
   const showPlay = () => { play.classList.toggle('on', desk.playing); play.firstElementChild!.textContent = desk.playing ? 'Stop' : 'Play'; };
   const playStop = () => { void desk.play(!desk.playing).then(showPlay); };
   play.addEventListener('click', playStop);
+  let looping = true;
+  const setLoop = (on: boolean) => { looping = on; desk.loop(on); loop.classList.toggle('on', on); loop.setAttribute('aria-pressed', String(on)); };
+  loop.addEventListener('click', () => setLoop(!looping));
+  setLoop(true);
   rewind.addEventListener('click', () => desk.seek(0));
   panic.addEventListener('click', () => desk.panic());
   let scrubbing = false;
@@ -154,28 +177,45 @@ async function build() {
   });
 
   // Loading stems
-  load.addEventListener('click', () => { pickFor = 0; picker.multiple = true; picker.click(); });
+  load.addEventListener('click', () => { pickFor = -1; picker.multiple = true; picker.click(); });
   picker.addEventListener('change', () => { const f = [...(picker.files ?? [])]; picker.value = ''; void loadFiles(f, pickFor); });
   addEventListener('dragover', (e) => e.preventDefault());
-  addEventListener('drop', (e) => { e.preventDefault(); void loadFiles([...(e.dataTransfer?.files ?? [])], 0); });
+  addEventListener('drop', (e) => { e.preventDefault(); void loadFiles([...(e.dataTransfer?.files ?? [])], -1); });
+  /** from: a channel, or -1 for the desk as a whole. Several files onto the desk replace what is there. */
+  let busy = false;
   async function loadFiles(files: File[], from: number) {
     if (!files.length) return;
-    const room = files.slice(0, CHANNELS - from), notes: string[] = [];
-    status.textContent = `Loading ${room.length === 1 ? room[0].name : `${room.length} stems`}…`;
-    const done: { c: number; name: string; L: Float32Array; R: Float32Array | null }[] = [];
+    if (busy) { status.textContent = 'Still loading the last stems. Try again in a moment.'; return; }
+    busy = true;
+    files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const whole = from < 0 && files.length > 1;
+    if (from < 0) from = whole || demo ? 0 : Math.max(0, seconds.indexOf(0));
+    const room = files.slice(0, CHANNELS - from), notes: string[] = [], labels = tidyNames(room.map((f) => f.name));
+    let fresh = demo || whole, count = 0;
     for (const [i, f] of room.entries()) {
-      try { done.push({ c: from + i, name: f.name.replace(/\.[^.]+$/, ''), ...(await desk.decode(f)) }); }
-      catch { notes.push(`${f.name} is not an audio file this browser can read.`); }
+      status.textContent = `Loading ${i + 1} of ${room.length}: ${f.name}`;
+      let stem: Stem;
+      try { stem = await desk.decode(f); } catch { notes.push(`${f.name} is not an audio file this browser can read.`); continue; }
+      if (fresh) { // only clear the desk once something has actually loaded
+        if (desk.playing) { await desk.play(false); showPlay(); }
+        for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; }
+        if (demo) { // the test loop's own balance would make no sense on other stems
+          for (const d of PARAMS) if (d.id.startsWith('ch')) desk.set(d.id, d.def);
+          setLoop(false);
+        }
+        fresh = demo = false; desk.seek(0);
+      }
+      seconds[from + i] = stem.seconds; names[from + i] = labels[i]; count++;
+      desk.stem(from + i, stem);
     }
-    if (done.length) {
-      if (demo) { for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; } demo = false; desk.seek(0); }
-      for (const d of done) { desk.stem(d.c, d.L, d.R); names[d.c] = d.name; }
-      names.forEach((n, c) => { tapes[c].textContent = n; tapes[c].title = `${n}. Click to load a stem, or drop a file on the strip`; });
-      fillWhere();
-      notes.unshift(`${done.length} ${done.length === 1 ? 'stem' : 'stems'} loaded. Set the BPM so the echo times fit.`);
-    }
-    if (files.length > room.length) notes.push(`This prototype has ${CHANNELS} channels, so ${files.length - room.length} not loaded.`);
+    names.forEach((n, c) => { tapes[c].textContent = n; tapes[c].title = `${n}. Click to load a stem, or drop a file on the strip`; });
+    fillWhere();
+    const long = seconds.filter((x) => x > 0), spread = Math.max(...long) - Math.min(...long);
+    if (count) notes.unshift(`${count} ${count === 1 ? 'stem' : 'stems'} loaded. Set the BPM so the echo times fit.`);
+    if (count && spread > 1) notes.push(`The stems differ in length by ${Math.round(spread)} seconds, so check that they all start at the same point.`);
+    if (files.length > room.length) notes.push(`There was no channel free for ${files.length - room.length} of the files.`);
     status.textContent = notes.join(' ');
+    busy = false;
   }
 
   // Keyboard: held keys are throws
@@ -187,12 +227,13 @@ async function build() {
   const flip = (id: string) => desk.set(id, desk.get(id) > 0.5 ? 0 : 1);
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type === 'number') || e.target instanceof HTMLSelectElement) return;
-    const digit = /^(?:Digit|Numpad)([1-7])$/.exec(e.code);
+    const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
     if (held[e.code]) { if (!e.repeat) { down.add(e.code); desk.set(held[e.code], 1); } }
     else if (e.code === 'Comma' || e.code === 'Period') desk.set('knob.step', desk.get('knob.step') + (e.code === 'Period' ? 1 : -1));
     else if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
-    else if (digit) { const n = Number(digit[1]); flip(n <= CHANNELS ? `ch${n - 1}.mute` : n === 6 ? 'echo.mute' : 'spring.mute'); }
+    else if (digit) { const n = Number(digit[1]); flip(n <= CHANNELS ? `ch${n - 1}.mute` : n === 9 ? 'echo.mute' : 'spring.mute'); }
     else if (e.code === 'Space') playStop();
+    else if (e.code === 'KeyL') setLoop(!looping);
     else if (e.code === 'KeyX') doKick();
     else if (e.code === 'Home') desk.seek(0);
     else if (e.code === 'Escape') desk.panic();
@@ -207,6 +248,8 @@ async function build() {
 
   desk.onReport = (r) => {
     r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); length = r.length;
+    if (r.ended) { desk.playing = false; showPlay(); }
+    if (r.load !== undefined) { load01.textContent = `Audio load ${Math.round(r.load * 100)}% `; load01.classList.toggle('high', r.load > 0.7); }
     const s = r.pos / desk.ctx.sampleRate;
     clock.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     if (!scrubbing) bar.value = String(length ? r.pos / length * 1000 : 0);
@@ -215,11 +258,11 @@ async function build() {
   frame();
 
   // A starting balance that already sounds like something
-  for (const [id, v] of [['ch2.echo', 0.18], ['ch2.spring', 0.2], ['ch0.spring', 0.06], ['ch4.echo', 0.35], ['ch4.spring', 0.25], ['ch3.pan', -0.35], ['ch2.pan', 0.3]] as const) desk.set(id, v);
+  for (const [id, v] of [['ch1.spring', 0.1], ['ch4.echo', 0.18], ['ch4.spring', 0.2], ['ch6.spring', 0.2], ['ch7.echo', 0.35], ['ch7.spring', 0.25], ['ch2.pan', 0.2], ['ch4.pan', 0.3], ['ch5.pan', -0.35], ['ch6.pan', -0.15]] as const) desk.set(id, v);
   setBpm(LOOP_BPM); desk.set('echo.time', 60000 / bpm * 0.75);
   await new Promise((r) => setTimeout(r, 30));
-  renderTestLoop(desk.ctx.sampleRate).forEach((s, c) => desk.stem(c, s));
-  status.textContent = 'Press Space to play. Hold Q to T to throw a channel into the echo, A to G for the spring.';
+  renderTestLoop(desk.ctx.sampleRate).forEach((s, c) => desk.stem(c, compact(s, null, desk.ctx.sampleRate)));
+  status.textContent = 'Press Space to play. Hold Q to I to throw a channel into the echo, A to K for the spring.';
   document.body.dataset.ready = '1';
 }
 

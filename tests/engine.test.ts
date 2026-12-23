@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/engine/engine.ts';
 import { TapeEcho } from '../src/engine/echo.ts';
+import { compact } from '../src/audio/compact.ts';
 import { renderTestLoop } from '../src/audio/testloop.ts';
 
 const FS = 48000;
@@ -76,11 +77,39 @@ test('the same performance gives the same audio whatever the block size', () => 
   assert.deepEqual(make(128), make(4096));
 });
 
-test('runs comfortably faster than real time with the test loop', () => {
-  const e = new Engine(FS); renderTestLoop(FS).forEach((s, i) => { assert.ok(peak(s) < 1.1 && peak(s) > 0.1, `stem ${i} peak ${peak(s)}`); e.setStem(i, s); e.set(`ch${i}.echo`, 0.4); e.set(`ch${i}.spring`, 0.4); });
-  e.playing = true; const t = performance.now(); run(e, 10); const x = 10000 / (performance.now() - t);
+test('runs comfortably faster than real time with eight stereo stems and everything on', () => {
+  const e = new Engine(FS); renderTestLoop(FS).forEach((s, i) => { assert.ok(peak(s) < 1 && peak(s) > 0.1, `stem ${i} peak ${peak(s)}`); const p = compact(s, s.map((x) => x * 0.9), FS); e.setStem(i, p.L, p.R, p.scale); for (const k of ['echo', 'spring', 'filter']) e.set(`ch${i}.${k}`, 0.4); });
+  e.set('knob.step', 3); e.playing = true; const t = performance.now(); run(e, 10); const x = 10000 / (performance.now() - t);
   console.log(`speed: ${x.toFixed(1)}x real time`); assert.ok(x > 2);
 });
+
+test('compact stems sound the same as full ones, and twin channels are kept once', () => {
+  const a = tone(700, 1, 0.01), p = compact(a, a.slice(), FS);
+  assert.equal(p.R, null);
+  let err = 0; a.forEach((x, i) => { err = Math.max(err, Math.abs(x - p.L[i] * p.scale)); }); assert.ok(err < 1e-6, `error ${err}`);
+});
+
+test('without looping, the song stops at the end and the echo rings on', () => {
+  const e = new Engine(FS); e.setStem(0, tone(700, 1)); e.set('ch0.echo', 1); e.loop = false; run(e, 0.05); e.playing = true;
+  const { L } = run(e, 3);
+  assert.equal(e.playing, false); assert.equal(e.ended, true); assert.equal(e.pos, 0); assert.ok(rms(L, 1.2 * FS, 1.6 * FS) > 0.02);
+});
+
+test('channel filter cuts the top to the left and the bottom to the right; gain and solo work', () => {
+  const level = (hz: number, set: [string, number][]) => { const e = new Engine(FS); e.setStem(0, tone(hz, 3, 0.05)); for (const [k, v] of set) e.set(k, v); e.playing = true; return rms(run(e, 1).L, FS / 2); };
+  assert.ok(level(6000, [['ch0.filter', -0.8]]) < level(6000, []) * 0.05); assert.ok(level(60, [['ch0.filter', -0.8]]) > level(60, []) * 0.9);
+  assert.ok(level(60, [['ch0.filter', 0.8]]) < level(60, []) * 0.05); assert.ok(level(6000, [['ch0.filter', 0.8]]) > level(6000, []) * 0.8);
+  assert.ok(Math.abs(20 * Math.log10(level(700, [['ch0.gain', 6]]) / level(700, [])) - 6) < 0.5);
+  assert.ok(level(700, [['ch1.solo', 1]]) < 1e-5); assert.ok(level(700, [['ch0.solo', 1]]) > 0.01);
+});
+
+test('riding a fader is smooth, not stepped', () => {
+  const e = new Engine(FS); e.setStem(0, tone(100, 3, 0.3)); e.playing = true; run(e, 1);
+  e.set('ch0.fader', 0.2); const { L } = run(e, 0.1); let jag = 0;
+  for (let i = 2; i < L.length; i++) jag = Math.max(jag, Math.abs(L[i] - 2 * L[i - 1] + L[i - 2]));
+  assert.ok(jag < 0.002, `jag ${jag}`);
+});
+
 
 test('tape wobble bends the pitch smoothly, without grain', () => {
   // Remove the tone and its slow wobble; what is left is grit. Measured on sample-to-sample curvature.

@@ -3,7 +3,7 @@ import { Noise, OnePole, Svf } from '../engine/dsp.ts';
 /** An original eight-bar one-drop, synthesised on the spot so the desk has something to dub. */
 export const LOOP_BPM = 72;
 const BARS = 8;
-export const LOOP_NAMES = ['Drums', 'Bass', 'Skank', 'Organ', 'Melodica'];
+export const LOOP_NAMES = ['Kick', 'Snare', 'Hats', 'Bass', 'Skank', 'Organ', 'Horns', 'Melodica'];
 
 const hz = (note: number) => 440 * Math.pow(2, (note - 69) / 12);
 // Root and chord notes (MIDI numbers), one per bar: Am G Am G Dm Am Em Am
@@ -22,12 +22,12 @@ export function renderTestLoop(fs: number): Float32Array[] {
   const noise = new Noise(4242);
   const TAU = 2 * Math.PI;
 
-  const drums = make();
-  const kick = (s: number, g = 1) => add(drums, s, 0.4, (t) => Math.sin(TAU * (47 * t + 2.6 * (1 - Math.exp(-t * 42)))) * Math.exp(-t * 9) + 0.25 * noise.next() * Math.exp(-t * 400), 0.75 * g);
-  const rim = (s: number, g = 1) => { const f = new Svf(); f.set(1750, 5, fs); add(drums, s, 0.12, (t) => { f.tick(noise.next() * Math.exp(-t * 260)); return (f.low - 0.1 * f.high) * 1.3 + Math.sin(TAU * 830 * t) * Math.exp(-t * 95) * 0.6; }, 0.6 * g); };
-  const snare = (s: number, g = 1) => { const f = new OnePole(); f.set(1100, fs); add(drums, s, 0.28, (t) => f.hp(noise.next()) * Math.exp(-t * 19) * 0.55 + Math.sin(TAU * (195 * t + 0.6 * (1 - Math.exp(-t * 60)))) * Math.exp(-t * 22) * 0.7, 0.62 * g); };
-  const hat = (s: number, g = 1, open = false) => { const f = new OnePole(), h = new OnePole(); f.set(7500, fs); h.set(6000, fs); add(drums, s, open ? 0.32 : 0.07, (t) => h.hp(f.hp(noise.next())) * Math.exp(-t * (open ? 11 : 65)), 0.3 * g); };
-  const tom = (s: number, f0: number, g = 1) => add(drums, s, 0.4, (t) => Math.sin(TAU * (f0 * t + 1.1 * (1 - Math.exp(-t * 28)))) * Math.exp(-t * 10), 0.55 * g);
+  const kicks = make(), snares = make(), hats = make();
+  const kick = (s: number, g = 1) => add(kicks, s, 0.4, (t) => Math.sin(TAU * (47 * t + 2.6 * (1 - Math.exp(-t * 42)))) * Math.exp(-t * 9) + 0.25 * noise.next() * Math.exp(-t * 400), 0.75 * g);
+  const rim = (s: number, g = 1) => { const f = new Svf(); f.set(1750, 5, fs); add(snares, s, 0.12, (t) => { f.tick(noise.next() * Math.exp(-t * 260)); return (f.low - 0.1 * f.high) * 1.3 + Math.sin(TAU * 830 * t) * Math.exp(-t * 95) * 0.6; }, 0.6 * g); };
+  const snare = (s: number, g = 1) => { const f = new OnePole(); f.set(1100, fs); add(snares, s, 0.28, (t) => f.hp(noise.next()) * Math.exp(-t * 19) * 0.55 + Math.sin(TAU * (195 * t + 0.6 * (1 - Math.exp(-t * 60)))) * Math.exp(-t * 22) * 0.7, 0.62 * g); };
+  const hat = (s: number, g = 1, open = false) => { const f = new OnePole(), h = new OnePole(); f.set(7500, fs); h.set(6000, fs); add(hats, s, open ? 0.32 : 0.07, (t) => h.hp(f.hp(noise.next())) * Math.exp(-t * (open ? 11 : 65)), 0.3 * g); };
+  const tom = (s: number, f0: number, g = 1) => add(kicks, s, 0.4, (t) => Math.sin(TAU * (f0 * t + 1.1 * (1 - Math.exp(-t * 28)))) * Math.exp(-t * 10), 0.55 * g);
   for (let b = 0; b < BARS; b++) {
     for (const s of [4, 12]) { kick(at(b, s)); (b % 2 === 1 && s === 12 ? snare : rim)(at(b, s)); }
     for (let s = 0; s < 16; s += 2) hat(at(b, s), s % 4 === 2 ? 1 : 0.6, s === 14 && b % 4 === 1);
@@ -65,6 +65,17 @@ export function renderTestLoop(fs: number): Float32Array[] {
   }, 0.075 * g);
   for (let b = 0; b < BARS; b++) for (const q of [0, 4, 8, 12]) { stab(b, q + 1, 0.7, 0.6); stab(b, q + 2, 1, 1); stab(b, q + 3, 0.7, 0.6); }
 
+  const horns = make();
+  const HORN: [number, number, number, number][] = [[1, 10, 0, 1.6], [1, 12, 1, 3.4], [3, 4, 2, 1.6], [3, 6, 1, 1.4], [3, 8, 0, 4], [5, 10, 1, 1.6], [5, 12, 2, 3.4], [7, 0, 2, 1.6], [7, 2, 1, 1.6]];
+  for (const [b, s, top, l] of HORN) for (const [k, det] of [[top, 1], [(top + 2) % 3, 1.003]] as const) {
+    const lp = new Svf(), f = hz(CHORD[b][k] + 12) * det, dur = (l * step) / fs;
+    add(horns, at(b, s), dur, (t) => {
+      lp.set(500 + 3200 * Math.min(1, t * 22) * (0.55 + 0.45 * Math.exp(-t * 5)), 0.8, fs);
+      lp.tick(saw(f * t) + 0.5 * saw(f * 1.006 * t));
+      return lp.low * Math.min(1, t * 60) * Math.min(1, (dur - t) * 35);
+    }, 0.2);
+  }
+
   const melodica = make();
   // bar, step, note, length in sixteenths
   const TUNE: [number, number, number, number][] = [
@@ -81,8 +92,8 @@ export function renderTestLoop(fs: number): Float32Array[] {
       return lp.low * Math.min(1, t * 45) * Math.min(1, (dur - t) * 28);
     }, 0.26);
   }
-  const stems = [drums, bass, skank, organ, melodica];
-  [0.9, 0.62, 0.42, 0.26, 0.4].forEach((want, i) => {
+  const stems = [kicks, snares, hats, bass, skank, organ, horns, melodica];
+  [0.75, 0.55, 0.16, 0.62, 0.42, 0.26, 0.34, 0.4].forEach((want, i) => {
     let top = 0; for (const x of stems[i]) top = Math.max(top, Math.abs(x));
     for (let k = 0; k < len; k++) stems[i][k] *= want / top;
   });

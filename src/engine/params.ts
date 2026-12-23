@@ -1,6 +1,6 @@
 // Every control on the desk, described once. The UI, the engine and (later)
 // automation and MIDI all address controls by these ids.
-export const CHANNELS = 5;
+export const CHANNELS = 8;
 
 export interface ParamDef {
   id: string;
@@ -15,6 +15,8 @@ const defs: ParamDef[] = [];
 const p = (id: string, min: number, max: number, def: number, smooth = 8) => defs.push({ id, min, max, def, smooth });
 
 for (let c = 0; c < CHANNELS; c++) {
+  p(`ch${c}.gain`, -18, 18, 0, 15);
+  p(`ch${c}.filter`, -1, 1, 0, 25); // left of centre cuts the top, right cuts the bottom
   p(`ch${c}.low`, -15, 15, 0, 15);
   p(`ch${c}.mid`, -15, 15, 0, 15);
   p(`ch${c}.high`, -15, 15, 0, 15);
