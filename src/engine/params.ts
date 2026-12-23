@@ -13,14 +13,14 @@ export interface ParamDef {
   /** smoothing time in ms inside the engine; 0 = jump */
   smooth: number;
   kind: Kind;
-  /** What it belongs to, for arming: ch0 to ch7, echo, spring, knob or master. */
+  /** What it belongs to, for arming: ch0 to ch7, echo, spring, knob, phaser, siren or master. */
   group: string;
 }
 
 const defs: ParamDef[] = [];
 const p = (id: string, min: number, max: number, def: number, smooth = 8) => defs.push({
   id, min, max, def, smooth, group: id.split('.')[0],
-  kind: /\.(mute|solo|pre|step|assign)$/.test(id) ? 'switch' : /(Throw|\.push)$/.test(id) ? 'hold' : /\.kick$/.test(id) ? 'trigger' : 'dial',
+  kind: /\.(mute|solo|pre|step|assign|on|sweep|wave)$/.test(id) ? 'switch' : /(Throw|\.push|\.sound)$/.test(id) ? 'hold' : /\.kick$/.test(id) ? 'trigger' : 'dial',
 });
 
 for (let c = 0; c < CHANNELS; c++) {
@@ -56,6 +56,20 @@ p('spring.kick', 0, 1, 0, 0);
 p('knob.step', 0, 11, 0, 0);
 p('knob.res', 0, 1, 0.35, 20);
 p('knob.assign', 0, CHANNELS + 1, CHANNELS, 0); // channels, then master, then echo return
+p('phaser.on', 0, 1, 0, 12);
+p('phaser.rate', 0.03, 6, 0.16, 30);
+p('phaser.depth', 0, 1, 0.8, 30);
+p('phaser.feedback', 0, 0.92, 0.55, 20);
+p('phaser.assign', 0, CHANNELS + 2, 4, 0); // channels, master, echo return, spring return
+p('siren.sound', 0, 1, 0, 0);
+p('siren.pitch', 80, 2400, 520, 15);
+p('siren.rate', 0.2, 24, 3.2, 15);
+p('siren.depth', 0, 1, 0.55, 15);
+p('siren.sweep', 0, 3, 1, 0);
+p('siren.wave', 0, 2, 1, 0);
+p('siren.level', 0, 1, 0.5);
+p('siren.echo', 0, 1, 0.6);
+p('master.comp', 0, 1, 0, 30); // off by default, so projects from before it existed sound the same
 p('master.drive', 0, 1, 0.25, 20);
 p('master.fader', 0, 1, 0.75);
 

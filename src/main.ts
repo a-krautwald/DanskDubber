@@ -6,9 +6,10 @@ import { Desk } from './audio/host.ts';
 import { clearRange, NO_MOVES, type Mode, type Moves, type Pass } from './engine/automation.ts';
 import { compact, type Stem } from './audio/compact.ts';
 import { LOOP_BPM, LOOP_NAMES, renderTestLoop } from './audio/testloop.ts';
+import { SWEEPS, WAVES } from './engine/siren.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
 import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
-import { ask, exportDialog } from './ui/dialogs.ts';
+import { ask, exportDialog, keysDialog } from './ui/dialogs.ts';
 import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
@@ -25,7 +26,7 @@ const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 
 
 let bpm = LOOP_BPM, demo = true;
 /** A starting balance for the test loop that already sounds like something. */
-const LOOP_MIX: Record<string, number> = { 'ch1.spring': 0.1, 'ch4.echo': 0.18, 'ch4.spring': 0.2, 'ch6.spring': 0.2, 'ch7.echo': 0.35, 'ch7.spring': 0.25, 'ch2.pan': 0.2, 'ch4.pan': 0.3, 'ch5.pan': -0.35, 'ch6.pan': -0.15 };
+const LOOP_MIX: Record<string, number> = { 'ch1.spring': 0.1, 'ch4.echo': 0.18, 'ch4.spring': 0.2, 'ch6.spring': 0.2, 'ch7.echo': 0.35, 'ch7.spring': 0.25, 'ch2.pan': 0.2, 'ch4.pan': 0.3, 'ch5.pan': -0.35, 'ch6.pan': -0.15, 'master.comp': 0.3 };
 const names = [...LOOP_NAMES];
 /** Length of the user's own stem on each channel; 0 is empty. */
 const seconds: number[] = new Array(CHANNELS).fill(0);
@@ -126,7 +127,9 @@ async function build() {
       toggle(desk, `${key}.mute`, 'Mute', `${title} mute`, muteKey, 'mute'), fader(desk, `${key}.level`, `${title} level`), el('div', 'dymo', title));
     return s;
   };
-  strips.append(ret('Echo', 'echo', 'spring', 'echo.toSpring', BLUE, '9'), ret('Spring', 'spring', 'echo', 'spring.toEcho', AMBER, '0'));
+  const returns = el('div', 'returns'), pairs = el('div', 'pairs');
+  pairs.append(ret('Echo', 'echo', 'spring', 'echo.toSpring', BLUE, '9'), ret('Spring', 'spring', 'echo', 'spring.toEcho', AMBER, '0'));
+  strips.append(returns);
 
   // Effects rack
   const rack = el('section', 'rack'); rack.setAttribute('aria-label', 'Effects');
@@ -137,10 +140,20 @@ async function build() {
   bigKnob.querySelector('.dial')!.append(scale);
   const where = el('select', 'where'); where.id = 'where';
   const whereLab = el('label', 'lab', 'Filter on'); whereLab.htmlFor = 'where';
-  const fillWhere = () => { const v = where.value || String(CHANNELS); where.replaceChildren(); [...names, 'Whole mix', 'Echo return'].forEach((n, i) => where.add(new Option(n, String(i)))); where.value = v; };
+  const phaseOn = el('select', 'where');
+  const fillWhere = () => {
+    for (const [box, id, places] of [[where, 'knob.assign', ['Whole mix', 'Echo return']], [phaseOn, 'phaser.assign', ['Whole mix', 'Echo return', 'Spring return']]] as const) {
+      box.replaceChildren(...[...names, ...places].map((n, i) => new Option(n === 'Empty' ? `Channel ${i + 1}` : n, String(i)))); box.value = String(desk.get(id));
+    }
+  };
+  /** A drop-down that is also a recordable control. */
+  const choice = (box: HTMLSelectElement, id: string, name: string) => {
+    box.dataset.id = id; box.setAttribute('aria-label', name); desk.watch(id, (v) => { box.value = String(v); });
+    box.addEventListener('change', () => { desk.set(id, Number(box.value)); box.blur(); });
+    return box;
+  };
   fillWhere();
-  where.dataset.id = 'knob.assign'; desk.watch('knob.assign', (v) => { where.value = String(v); });
-  where.addEventListener('change', () => { desk.set('knob.assign', Number(where.value)); where.blur(); });
+  choice(where, 'knob.assign', 'Filter on'); choice(phaseOn, 'phaser.assign', 'Phaser on');
   const side = el('div', 'side'); side.append(whereLab, where, knob(desk, 'knob.res', { label: 'Resonance', name: 'Big Knob resonance', colour: BLACK, format: pct }), el('p', 'hint', 'Keys , and . step it'));
   const bigHead = el('div', 'head'); bigHead.append(el('h2', 'dymo', 'Hi pass filter'), armButton('knob', 'the hi pass filter'));
   big.append(bigHead, row(bigKnob, side));
@@ -156,6 +169,7 @@ async function build() {
     knob(desk, 'echo.tone', { label: 'Tone', name: 'Echo tone', colour: BLACK, size: 'mid', log: true, format: (v) => `${(v / 1000).toFixed(1)}k` }),
     knob(desk, 'echo.wow', { label: 'Wow', name: 'Echo wow and flutter', colour: BLACK, size: 'mid', format: pct })),
   sync, momentary(desk, 'echo.push', 'Hold to run away', 'Hold to push echo feedback into self-oscillation', 'Z', 'wide'));
+  echo.classList.add('echo');
   desk.watch('echo.time', lightDivs);
 
   const spring = el('section', 'unit');
@@ -167,16 +181,37 @@ async function build() {
     knob(desk, 'spring.decay', { label: 'Decay', name: 'Spring decay', colour: BLUE, size: 'large', format: pct }),
     knob(desk, 'spring.tone', { label: 'Tone', name: 'Spring tone', colour: BLACK, size: 'mid', format: pct }), kick));
 
+  const phaser = el('section', 'unit phaser'), pHead = el('div', 'head');
+  pHead.append(el('h2', 'dymo', 'Phaser'), toggle(desk, 'phaser.on', 'In', 'Phaser in or out', 'V', 'small in'), phaseOn, armButton('phaser', 'the phaser'));
+  phaser.append(pHead, row(
+    knob(desk, 'phaser.rate', { label: 'Rate', name: 'Phaser rate', colour: BLACK, size: 'mid', log: true, format: (v) => v < 1 ? `${(1 / v).toFixed(1)} s` : `${v.toFixed(1)} Hz` }),
+    knob(desk, 'phaser.depth', { label: 'Depth', name: 'Phaser depth', colour: BLACK, size: 'mid', format: pct }),
+    knob(desk, 'phaser.feedback', { label: 'Feedback', name: 'Phaser feedback', colour: BLACK, size: 'mid', format: pct })));
+
+  const siren = el('section', 'unit siren'), sHead = el('div', 'head');
+  sHead.append(el('h2', 'dymo', 'Siren'), armButton('siren', 'the siren'));
+  const pick = (id: string, name: string, items: string[]) => { const b = el('select', 'where'); items.forEach((t, i) => b.add(new Option(t, String(i)))); return choice(b, id, name); };
+  siren.append(sHead, row(
+    knob(desk, 'siren.pitch', { label: 'Pitch', name: 'Siren pitch', colour: RED, size: 'mid', log: true, format: (v) => `${Math.round(v)} Hz` }),
+    knob(desk, 'siren.rate', { label: 'Rate', name: 'Siren rate', colour: BLACK, size: 'mid', log: true, format: (v) => `${v.toFixed(1)} Hz` }),
+    knob(desk, 'siren.depth', { label: 'Depth', name: 'Siren depth', colour: BLACK, size: 'mid', format: pct })),
+  row(pick('siren.sweep', 'Siren sweep', SWEEPS), pick('siren.wave', 'Siren sound', WAVES)),
+  row(knob(desk, 'siren.level', { label: 'Level', name: 'Siren level', colour: CREAM, format: pct }), knob(desk, 'siren.echo', { label: 'Echo', name: 'Siren echo send', colour: AMBER, format: pct }),
+    momentary(desk, 'siren.sound', 'Hold', 'Hold to sound the siren', 'C', 'wide')));
+  returns.append(pairs, siren);
+
   const master = el('section', 'unit master');
   const ml = vu('Master left'), mr = vu('Master right'); meters.push(ml, mr);
   const mm = el('div', 'pair'); mm.append(ml.node, mr.node);
   const mHead = el('div', 'head'); mHead.append(el('h2', 'dymo', 'Master'), armButton('master', 'the master'));
   master.append(mHead, row(mm,
-    knob(desk, 'master.drive', { label: 'Tape drive', name: 'Master tape drive', colour: RED, size: 'mid', format: pct }),
+    knob(desk, 'master.comp', { label: 'Squeeze', name: 'Master compressor', colour: BLUE, size: 'mid', format: pct }),
+    knob(desk, 'master.drive', { label: 'Tape', name: 'Master tape drive', colour: RED, size: 'mid', format: pct }),
     knob(desk, 'master.fader', { label: 'Volume', name: 'Master volume', colour: CREAM, size: 'large', format: pct })));
-  rack.append(big, echo, spring, master);
+  rack.append(big, phaser, echo, spring, master);
   main.append(strips, rack);
-  const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); ver.append(load01, `Version ${__VERSION__}`);
+  const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); const keysB = button('Keys', '?', 'small'); keysB.addEventListener('click', keysDialog);
+  ver.append(load01, `Version ${__VERSION__}`); ver.append(keysB);
   foot.append(status, ver);
   const panel = movesPanel(view, (i) => clearMoves([i]));
   app.replaceChildren(top, line.node, bar2, main, foot, panel.node);
@@ -411,6 +446,7 @@ async function build() {
         desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); done = []; undone = []; view.barOne = 0; setSection(null);
         if (demo) { // the test loop's own balance would make no sense on other stems
           for (const d of PARAMS) if (d.id.startsWith('ch')) desk.set(d.id, d.def);
+          desk.set('master.comp', 0);
           setLoop(false);
         }
         fresh = demo = false; desk.seek(0);
@@ -428,7 +464,7 @@ async function build() {
   }
 
   // Keyboard: held keys are throws
-  const held: Record<string, string> = { KeyZ: 'echo.push' };
+  const held: Record<string, string> = { KeyZ: 'echo.push', KeyC: 'siren.sound' };
   ECHO_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.echoThrow`; });
   SPRING_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.springThrow`; });
   const down = new Set<string>();
@@ -443,6 +479,7 @@ async function build() {
       if (k === 'o') { e.preventDefault(); void open(); return; }
       if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
     }
+    if (document.querySelector('dialog')) return;
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type === 'number') || e.target instanceof HTMLSelectElement) return;
     const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
     if (held[e.code]) { if (!e.repeat) { down.add(e.code); desk.touch(held[e.code], true); desk.set(held[e.code], 1); } }
@@ -452,6 +489,8 @@ async function build() {
     else if (e.code === 'Space') playStop();
     else if (e.code === 'KeyL') setLoop(!looping);
     else if (e.code === 'KeyP') setRec(!recording);
+    else if (e.key === '?') keysDialog();
+    else if (e.code === 'KeyV') flip('phaser.on');
     else if (e.code === 'KeyO') setPunch();
     else if (e.code === 'KeyN') setFrom();
     else if (e.code === 'KeyM') setTo();

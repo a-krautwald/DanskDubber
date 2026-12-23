@@ -1,6 +1,8 @@
 import { Biquad, OnePole, Svf } from './dsp.ts';
 import { Automation, type Moves } from './automation.ts';
 import { TapeEcho } from './echo.ts';
+import { Phaser } from './phaser.ts';
+import { Siren } from './siren.ts';
 import { SpringReverb } from './spring.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX, faderGain } from './params.ts';
 
@@ -84,6 +86,10 @@ export class Engine {
   private soloNow = new Float64Array(CHANNELS).fill(1);
   private echo: TapeEcho;
   private spring: SpringReverb;
+  private phaser: Phaser; private siren: Siren;
+  private phaserAt = 0; private sirenGain = new Ramp(0);
+  /** Bus compressor: level follower and the gain it asks for. */
+  private follow = 0; private squash = new Ramp(1); private compAttack: number; private compRelease: number;
   private knob = new BigKnob();
   private knobKey = -1;
   private knobAt = CHANNELS;
@@ -99,7 +105,9 @@ export class Engine {
     time: idx('echo.time'), fb: idx('echo.feedback'), push: idx('echo.push'), etone: idx('echo.tone'), wow: idx('echo.wow'),
     elev: idx('echo.level'), emute: idx('echo.mute'), e2s: idx('echo.toSpring'),
     dec: idx('spring.decay'), stone: idx('spring.tone'), slev: idx('spring.level'), smute: idx('spring.mute'), s2e: idx('spring.toEcho'),
-    kick: idx('spring.kick'), kstep: idx('knob.step'), kres: idx('knob.res'), kass: idx('knob.assign'), drive: idx('master.drive'), mfad: idx('master.fader'),
+    kick: idx('spring.kick'), kstep: idx('knob.step'), kres: idx('knob.res'), kass: idx('knob.assign'), drive: idx('master.drive'), comp: idx('master.comp'),
+    pon: idx('phaser.on'), prate: idx('phaser.rate'), pdep: idx('phaser.depth'), pfb: idx('phaser.feedback'), pass: idx('phaser.assign'),
+    snd: idx('siren.sound'), spit: idx('siren.pitch'), srate: idx('siren.rate'), sdep: idx('siren.depth'), swp: idx('siren.sweep'), swav: idx('siren.wave'), silev: idx('siren.level'), siecho: idx('siren.echo'), mfad: idx('master.fader'),
   };
 
   constructor(fs: number) {
@@ -122,6 +130,8 @@ export class Engine {
     }
     this.echo = new TapeEcho(fs);
     this.spring = new SpringReverb(fs);
+    this.phaser = new Phaser(fs); this.siren = new Siren(fs);
+    this.compAttack = 1 - Math.exp(-1 / (0.012 * fs)); this.compRelease = 1 - Math.exp(-1 / (0.18 * fs));
     this.runCoef = 1 - Math.exp(-1 / (0.003 * fs));
     this.limAttack = 1 - Math.exp(-1 / 14);
     this.limRelease = 1 - Math.exp(-1 / (0.12 * fs));
@@ -158,6 +168,7 @@ export class Engine {
     // Starting mid-song with recorded moves: the echoes thrown just before must already be in the air,
     // so run silently through the last few seconds first.
     if (this.auto.any && pos > 0) { this.jump = pos; return; }
+    if (pos === 0) this.phaser.rewind();
     this.pos = pos; this.playing = true; this.auto.start(pos);
   }
   private startRunUp() {
@@ -206,7 +217,7 @@ export class Engine {
   }
   kickSpring() { this.setIndex(this.I.kick, 1); }
   /** Silence everything still ringing. */
-  panic() { this.echo.clear(); this.spring.clear(); this.knob.reset(); for (const a of this.ahead) a.fill(0); }
+  panic() { this.echo.clear(); this.spring.clear(); this.knob.reset(); this.phaser.clear(); for (const a of this.ahead) a.fill(0); }
 
   /** Slower housekeeping: filter shapes and fader curves, every 32 samples. */
   private control() {
@@ -240,6 +251,12 @@ export class Engine {
     this.echoGain.aim(faderGain(v[I.elev]));
     this.springGain.aim(faderGain(v[I.slev]));
     this.masterGain.aim(faderGain(v[I.mfad]));
+    this.sirenGain.aim(faderGain(v[I.silev]));
+    const pa = Math.round(v[I.pass]);
+    if (pa !== this.phaserAt) { this.phaserAt = pa; this.phaser.clear(); }
+    // Gentle 'glue': the more amount, the lower the threshold and the firmer the ratio.
+    const amt = v[I.comp], slope = 0.72 * Math.min(1, amt * 2), over = this.follow / Math.pow(10, -(4 + 16 * amt) / 20);
+    this.squash.aim(amt > 0 ? (over > 1 ? Math.pow(over, -slope) : 1) * Math.pow(10, slope * 9 * amt / 20) : 1);
     const step = Math.round(v[I.kstep]), at = Math.round(v[I.kass]);
     if (at !== this.knobAt) { this.knobAt = at; this.knob.reset(); }
     const key = step * 1000 + v[I.kres];
@@ -254,7 +271,8 @@ export class Engine {
       for (const k of moving) v[k] += co[k] * (t[k] - v[k]);
       if ((this.clock++ & 31) === 0) this.control();
 
-      this.echoGain.step(); this.springGain.step(); this.masterGain.step();
+      this.echoGain.step(); this.springGain.step(); this.masterGain.step(); this.sirenGain.step(); this.squash.step();
+      const phasing = v[I.pon] > 1e-4;
       this.run += this.runCoef * ((this.playing ? 1 : 0) - this.run);
       const sounding = this.length > 0 && (this.playing || this.run > 1e-4);
       // Round off both sides of a section loop, so the jump does not click.
@@ -284,6 +302,7 @@ export class Engine {
         }
         if (this.knobAt === c) { l = this.knob.tick(l, 0); r = stereo ? this.knob.tick(r, 1) : l; }
 
+        if (phasing && this.phaserAt === c) { this.phaser.tick(l, r, v[I.prate], v[I.pdep], v[I.pfb], v[I.pon]); l = this.phaser.l; r = this.phaser.r; }
         const open = (1 - v[s.mute]) * solo[c], g = s.gain.v * open;
         const pre = (l + r) * 0.5, tap = pre * (v[s.pre] + (1 - v[s.pre]) * g);
         // A throw is taken before the mute and fader, so a silent channel can still be flung into the echo.
@@ -294,19 +313,30 @@ export class Engine {
         const a = Math.max(Math.abs(l), Math.abs(r)); if (a > m[c]) m[c] = a;
       }
 
+      const sir = this.siren.tick(v[I.snd], v[I.spit], v[I.srate], v[I.sdep], t[I.swp], t[I.swav]) * this.sirenGain.v;
+      if (sir !== 0) { mixL += sir; mixR += sir; toEcho += sir * v[I.siecho]; }
+
       // Returns can feed each other, as on a real desk.
       const sprMono = (this.spring.outL + this.spring.outR) * 0.5 * (1 - v[I.smute]);
       const fb = v[I.fb] + (1.12 - v[I.fb]) * v[I.push] * (v[I.fb] < 1.12 ? 1 : 0);
       let e = this.echo.tick(toEcho + sprMono * v[I.s2e], t[I.time], fb, v[I.wow]) * (1 - v[I.emute]);
       if (this.knobAt === CHANNELS + 1) e = this.knob.tick(e, 0);
       this.spring.tick(toSpring + e * v[I.e2s]);
-      const eg = e * this.echoGain.v, sg = this.springGain.v * (1 - v[I.smute]);
-      const sl = this.spring.outL * sg, sr = this.spring.outR * sg;
-      if (Math.abs(eg) > m[CHANNELS]) m[CHANNELS] = Math.abs(eg);
+      let eL = e, eR = e;
+      if (phasing && this.phaserAt === CHANNELS + 1) { this.phaser.tick(e, e, v[I.prate], v[I.pdep], v[I.pfb], v[I.pon]); eL = this.phaser.l; eR = this.phaser.r; }
+      eL *= this.echoGain.v; eR *= this.echoGain.v;
+      const eg = Math.max(Math.abs(eL), Math.abs(eR)), sg = this.springGain.v * (1 - v[I.smute]);
+      let sl = this.spring.outL * sg, sr = this.spring.outR * sg;
+      if (phasing && this.phaserAt === CHANNELS + 2) { this.phaser.tick(sl, sr, v[I.prate], v[I.pdep], v[I.pfb], v[I.pon]); sl = this.phaser.l; sr = this.phaser.r; }
+      if (eg > m[CHANNELS]) m[CHANNELS] = eg;
       const sa = Math.max(Math.abs(sl), Math.abs(sr)); if (sa > m[CHANNELS + 1]) m[CHANNELS + 1] = sa;
-      mixL += eg + sl; mixR += eg + sr;
+      mixL += eL + sl; mixR += eR + sr;
+      if (phasing && this.phaserAt === CHANNELS) { this.phaser.tick(mixL, mixR, v[I.prate], v[I.pdep], v[I.pfb], v[I.pon]); mixL = this.phaser.l; mixR = this.phaser.r; }
 
       if (this.knobAt === CHANNELS) { mixL = this.knob.tick(mixL, 0); mixR = this.knob.tick(mixR, 1); }
+      const lev = Math.max(Math.abs(mixL), Math.abs(mixR));
+      this.follow += (lev > this.follow ? this.compAttack : this.compRelease) * (lev - this.follow);
+      mixL *= this.squash.v; mixR *= this.squash.v;
       const d = 1 + 3 * v[I.drive], mg = this.masterGain.v * 1.15 / Math.sqrt(d);
       mixL = Math.tanh(mixL * 0.7 * d) * mg;
       mixR = Math.tanh(mixR * 0.7 * d) * mg;

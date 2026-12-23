@@ -7,10 +7,11 @@ const WORDS: Record<string, string> = {
   gain: 'Gain', filter: 'Filter', low: 'Low', mid: 'Mid', high: 'High', echo: 'Echo send', spring: 'Spring send', echoThrow: 'Echo throw', springThrow: 'Spring throw',
   pre: 'Pre', pan: 'Pan', mute: 'Mute', solo: 'Solo', fader: 'Fader', time: 'Time', feedback: 'Feedback', push: 'Run away', tone: 'Tone', wow: 'Wow', level: 'Level',
   toSpring: 'Into spring', toEcho: 'Into echo', decay: 'Decay', kick: 'Tank kick', step: 'Frequency', res: 'Resonance', assign: 'Filter on', drive: 'Tape drive',
+  rate: 'Rate', depth: 'Depth', on: 'In or out', sound: 'Button', pitch: 'Pitch', sweep: 'Sweep', wave: 'Sound', comp: 'Compressor',
 };
 export function moveName(i: number, channels: string[]): string {
-  const p = PARAMS[i], ch = /^ch(\d)$/.exec(p.group), word = p.id === 'master.fader' ? 'Volume' : WORDS[p.id.split('.')[1]];
-  return `${ch ? channels[Number(ch[1])] : { echo: 'Echo', spring: 'Spring', knob: 'Hi pass filter', master: 'Master' }[p.group]}: ${word}`;
+  const p = PARAMS[i], ch = /^ch(\d)$/.exec(p.group), word = p.id === 'master.fader' ? 'Volume' : p.id === 'phaser.assign' ? 'Placed on' : WORDS[p.id.split('.')[1]];
+  return `${ch ? channels[Number(ch[1])] : { echo: 'Echo', spring: 'Spring', knob: 'Hi pass filter', phaser: 'Phaser', siren: 'Siren', master: 'Master' }[p.group]}: ${word}`;
 }
 
 /** One row per control that has recorded moves, drawn against the same time axis as the timeline. */

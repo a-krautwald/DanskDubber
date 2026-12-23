@@ -79,7 +79,7 @@ test('the same performance gives the same audio whatever the block size', () => 
 
 test('runs comfortably faster than real time with eight stereo stems and everything on', () => {
   const e = new Engine(FS); renderTestLoop(FS).forEach((s, i) => { assert.ok(peak(s) < 1 && peak(s) > 0.1, `stem ${i} peak ${peak(s)}`); const p = compact(s, s.map((x) => x * 0.9), FS); e.setStem(i, p.L, p.R, p.scale); for (const k of ['echo', 'spring', 'filter']) e.set(`ch${i}.${k}`, 0.4); });
-  e.set('knob.step', 3); e.playing = true; const t = performance.now(); run(e, 10); const x = 10000 / (performance.now() - t);
+  e.set('knob.step', 3); e.set('phaser.on', 1); e.set('siren.sound', 1); e.set('master.comp', 0.5); e.playing = true; const t = performance.now(); run(e, 10); const x = 10000 / (performance.now() - t);
   console.log(`speed: ${x.toFixed(1)}x real time`); assert.ok(x > 2);
 });
 
@@ -119,4 +119,33 @@ test('tape wobble bends the pitch smoothly, without grain', () => {
     return Math.sqrt(s / FS);
   };
   assert.ok(curve(0.3) < 5e-5, `grit ${curve(0.3)}`);
+});
+
+/** Strength of one frequency. */
+const bin = (a: Float32Array, hz: number, from = 0, to = a.length) => { let c = 0, s = 0; for (let i = from; i < to; i++) { const p = 2 * Math.PI * hz * i / FS; c += a[i] * Math.cos(p); s += a[i] * Math.sin(p); } return 2 * Math.hypot(c, s) / (to - from); };
+
+test('phaser sweeps notches on the chosen channel only, and is silent-safe at full feedback', () => {
+  const spread = (on: number, at: number) => {
+    const e = new Engine(FS); e.setStem(0, tone(700, 6, 0.1)); for (const [k, v] of [['phaser.on', on], ['phaser.assign', at], ['phaser.rate', 1]] as const) e.set(k, v); e.playing = true;
+    const { L } = run(e, 5); let lo = 9, hi = 0; for (let i = 40; i < 190; i++) { const v = bin(L, 700, i * 1200, i * 1200 + 1200); lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi / lo;
+  };
+  console.log('phaser depth', spread(1, 0).toFixed(1)); assert.ok(spread(1, 0) > 3 && spread(0, 0) < 1.1, `${spread(1, 0)} ${spread(0, 0)}`); assert.equal(spread(1, 1), spread(0, 0));
+  const e = new Engine(FS); e.setStem(0, burst(4)); for (const [k, v] of [['phaser.on', 1], ['phaser.assign', 8], ['phaser.feedback', 0.92]] as const) e.set(k, v); e.playing = true;
+  const { L } = run(e, 4); assert.ok(L.every(Number.isFinite) && peak(L) < 0.98 && rms(L, 3.5 * FS) < 1e-4);
+});
+
+test('siren sounds only while held, at its pitch, and throws into the echo', () => {
+  const e = new Engine(FS); for (const [k, v] of [['siren.depth', 0], ['siren.wave', 0], ['siren.pitch', 600], ['siren.echo', 1], ['echo.time', 800], ['echo.wow', 0]] as const) e.set(k, v); run(e, 0.2);
+  assert.ok(peak(run(e, 0.3).L) < 1e-4); e.set('siren.sound', 1); const a = run(e, 0.4).L; assert.ok(bin(a, 600, 4800) > 0.03);
+  e.set('siren.sound', 0); run(e, 0.1); assert.ok(peak(run(e, 0.2).L) < 0.003); assert.ok(rms(run(e, 0.4).L) > 0.005);
+});
+
+test('siren square wave has no gritty false notes', () => {
+  const e = new Engine(FS); for (const [k, v] of [['siren.depth', 0], ['siren.wave', 1], ['siren.pitch', 2310], ['siren.echo', 0], ['siren.level', 0.3], ['master.drive', 0]] as const) e.set(k, v); e.set('siren.sound', 1); run(e, 0.5);
+  const { L } = run(e, 1); const main = bin(L, 2310); for (const hz of [FS - 21 * 2310 + 0, 25 * 2310 - FS, 1000, 3300]) assert.ok(bin(L, Math.abs(hz)) < main * 0.01, `${hz}`);
+});
+
+test('compressor evens out loud and quiet, and does nothing at zero', () => {
+  const ratio = (c: number) => { const a = tone(300, 4, 0.7); for (let i = 2 * FS; i < a.length; i++) a[i] *= 0.15; const e = new Engine(FS); e.setStem(0, a); e.set('master.comp', c); e.set('master.drive', 0); e.playing = true; const { L } = run(e, 4); return rms(L, FS, 1.9 * FS) / rms(L, 3 * FS, 3.9 * FS); };
+  assert.ok(ratio(0) > 5); assert.ok(ratio(0.7) < ratio(0) * 0.6, `${ratio(0.7)} ${ratio(0)}`);
 });

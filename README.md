@@ -1,8 +1,8 @@
 # DanskDubber
 
-A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, and sweep the mix with a big stepped high-pass filter.
+A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Status: 0.4.1.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.0.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -18,6 +18,9 @@ Built for desktop Chrome with mouse and keyboard. Everything runs in the browser
 | A S D F G H J K (hold) | Throw channel 1 to 8 into the spring, even when muted |
 | Z (hold) | Push the echo into runaway feedback |
 | X | Kick the spring tank |
+| C (hold) | Siren |
+| V | Phaser in or out |
+| ? | Show all keys |
 | , and . | Step the Big Knob down and up |
 | Esc | Kill all ringing sound |
 | P | Record moves on or off |
