@@ -17,6 +17,9 @@ export class Desk {
   readonly lanes = new Map<number, Moves>();
   /** Called when the user changes any setting. */
   onEdit: () => void = () => {};
+  private lengths: number[] = [];
+  /** Song length in samples, known here even while the audio is still asleep. */
+  get length(): number { return Math.max(0, ...this.lengths); }
   private recording = false;
   private lent: ((m: Lent) => void) | null = null;
   private holding = new Map<number, ReturnType<typeof setTimeout> | null>();
@@ -37,6 +40,8 @@ export class Desk {
       this.onReport(e.data);
     };
     this.node.connect(this.ctx.destination);
+    // Chrome keeps audio asleep until the first click or key press.
+    for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => void this.ctx.resume(), { once: true, capture: true });
   }
   private send(m: ToEngine, move: Transferable[] = []) { this.node.port.postMessage(m, move); }
 
@@ -83,6 +88,7 @@ export class Desk {
   seek(pos: number) { this.send({ t: 'seek', pos }); }
   panic() { this.send({ t: 'panic' }); }
   stem(ch: number, s: Stem | null) {
+    this.lengths[ch] = s?.L.length ?? 0;
     const L = s?.L ?? null, R = s?.R ?? null;
     this.send({ t: 'stem', ch, L, R, scale: s?.scale ?? 1 }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
   }

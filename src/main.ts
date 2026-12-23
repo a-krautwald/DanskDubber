@@ -470,8 +470,7 @@ async function build() {
   let writing = '';
   desk.onReport = (r) => {
     r.meters.forEach((v, i) => meters[i].feed(i > CHANNELS + 1 ? v * 0.5 : v)); view.pos = r.pos; view.playing = desk.playing;
-    if (r.length !== view.length) { view.length = r.length; refit = true; if (view.section && view.section.to > r.length && r.length) setSection(null); }
-    if (refit && r.length && !busy) { refit = false; line.fit(); }
+
     if (r.ended) { desk.playing = false; showPlay(); }
     if (r.load !== undefined) { load01.textContent = `Audio load ${Math.round(r.load * 100)}% `; load01.classList.toggle('high', r.load > 0.7); }
     if (r.passes.length) {
@@ -484,7 +483,12 @@ async function build() {
       for (const e of app.querySelectorAll<HTMLElement>('[data-id]')) e.classList.toggle('writing', on.has(e.dataset.id!));
     }
   };
-  const frame = () => { for (const m of meters) m.tick(); line.draw(); panel.playhead(); requestAnimationFrame(frame); };
+  const measure = () => {
+    const n = desk.length;
+    if (n !== view.length) { view.length = n; refit = true; if (n && view.section && view.section.to > n) setSection(null); }
+    if (refit && n && !busy) { refit = false; line.fit(); }
+  };
+  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); requestAnimationFrame(frame); };
   frame();
 
   // Pick up where the last visit left off, or start with the test loop
