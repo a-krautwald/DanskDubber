@@ -1,4 +1,4 @@
-import { Biquad, OnePole, Svf } from './dsp.ts';
+import { Biquad, Noise, OnePole, Svf } from './dsp.ts';
 import { Automation, type Moves } from './automation.ts';
 import { TapeEcho } from './echo.ts';
 import { Phaser } from './phaser.ts';
@@ -263,6 +263,9 @@ export class Engine {
     if (key !== this.knobKey) { this.knobKey = key; this.knob.set(KNOB_STEPS[step], v[I.kres], fs); }
   }
 
+  /** Far below hearing, but it stops the strips' filters from fading into denormal numbers, which made a stopped desk work harder than a playing one. */
+  private hush = new Noise(4242);
+
   process(outL: Float32Array, outR: Float32Array, n = outL.length) {
     const v = this.value, t = this.target, co = this.coef, I = this.I, m = this.meters, moving = this.moving, solo = this.soloNow;
     const secTo = this.loop && this.goal < 0 ? Math.min(this.secTo, this.length) : 0, secFrom = this.secFrom;
@@ -274,6 +277,8 @@ export class Engine {
       this.echoGain.step(); this.springGain.step(); this.masterGain.step(); this.sirenGain.step(); this.squash.step();
       const phasing = v[I.pon] > 1e-4;
       this.run += this.runCoef * ((this.playing ? 1 : 0) - this.run);
+      if (!this.playing && this.run < 1e-9) this.run = 0;
+      const hush = 1e-15 * this.hush.next();
       const sounding = this.length > 0 && (this.playing || this.run > 1e-4);
       // Round off both sides of a section loop, so the jump does not click.
       const edge = secTo > 0 && this.pos < secTo ? this.run * Math.min(1, (secTo - this.pos) / 96, this.pos >= secFrom ? (this.pos - secFrom + 1) / 96 : 1) : this.run;
@@ -290,6 +295,7 @@ export class Engine {
           l = s.L[this.pos] * g0;
           r = stereo ? s.R![this.pos] * g0 : l;
         }
+        l += hush; r += hush;
         s.trimNow += 0.002 * (s.trim - s.trimNow);
         l *= s.trimNow; r *= s.trimNow;
         const eL = s.eq[0], eR = s.eq[1];
