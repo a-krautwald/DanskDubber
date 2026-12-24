@@ -26,3 +26,11 @@ export function id3(title: string, artist: string): Uint8Array<ArrayBuffer> {
   let at = 10; for (const x of f) { out.set(x, at); at += x.length; }
   return out;
 }
+/** A stem as it sits in memory, written as a 32-bit float WAV. */
+export function stemWav(s: { L: Float32Array | Int16Array; R: Float32Array | Int16Array | null; scale: number }, rate: number): Uint8Array<ArrayBuffer> {
+  const ch = s.R ? [s.L, s.R] : [s.L], n = s.L.length, bytes = n * ch.length * 4, b = new ArrayBuffer(44 + bytes), v = new DataView(b), t = (at: number, x: string) => { for (let i = 0; i < 4; i++) v.setUint8(at + i, x.charCodeAt(i)); };
+  t(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); t(8, 'WAVE'); t(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, ch.length, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * ch.length * 4, true); v.setUint16(32, ch.length * 4, true); v.setUint16(34, 32, true); t(36, 'data'); v.setUint32(40, bytes, true);
+  const o = new Float32Array(b, 44); for (let i = 0, p = 0; i < n; i++) for (const c of ch) o[p++] = c[i] * s.scale;
+  return new Uint8Array(b);
+}

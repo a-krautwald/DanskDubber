@@ -1,6 +1,6 @@
 {
   "name": "danskdubber",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
   "type": "module",
   "description": "A dub mixing desk in the browser",

@@ -4,6 +4,9 @@
  */
 export class Store {
   private root: FileSystemDirectoryHandle;
+  /** Copies made since the page opened that no saved session mentions yet. The tidying must leave them alone. */
+  private young = new Set<string>();
+  private last: Promise<unknown> = Promise.resolve();
   private constructor(root: FileSystemDirectoryHandle) { this.root = root; }
 
   static async open(): Promise<Store | null> {
@@ -27,13 +30,15 @@ export class Store {
   }
   /** Returns the stored copy, to be used instead of the original. */
   async keep(b: Blob): Promise<{ key: string; blob: Blob }> {
-    const key = `stem-${crypto.randomUUID()}`;
+    const key = `stem-${crypto.randomUUID()}`; this.young.add(key);
     return { key, blob: await this.put(key, b) };
   }
   async get(key: string): Promise<Blob | null> { try { return await (await this.root.getFileHandle(key)).getFile(); } catch { return null; } }
-  async save(json: string, keys: Set<string>) {
-    await this.put('session.json', json);
-    for await (const name of (this.root as unknown as { keys(): AsyncIterable<string> }).keys()) if (name.startsWith('stem-') && !keys.has(name)) await this.root.removeEntry(name).catch(() => {});
+  /** One at a time, so that an older save can never finish after a newer one. */
+  save(json: string, keys: Set<string>): Promise<void> { const now = this.last.then(() => this.write(json, keys)); this.last = now.catch(() => {}); return now; }
+  private async write(json: string, keys: Set<string>) {
+    await this.put('session.json', json); keys.forEach((k) => this.young.delete(k));
+    for await (const name of (this.root as unknown as { keys(): AsyncIterable<string> }).keys()) if (name.startsWith('stem-') && !keys.has(name) && !this.young.has(name)) await this.root.removeEntry(name).catch(() => {});
   }
   async load(): Promise<string | null> { const b = await this.get('session.json'); return b && b.size ? b.text() : null; }
 }

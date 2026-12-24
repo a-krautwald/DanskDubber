@@ -92,10 +92,12 @@ export class Desk {
     const L = s?.L ?? null, R = s?.R ?? null;
     this.send({ t: 'stem', ch, L, R, scale: s?.scale ?? 1 }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
   }
+  /** Copies of the audio on the desk. */
+  lend() { return new Promise<Order['job']['stems']>((ok) => { const got: Order['job']['stems'] = []; this.lent = (m) => { got[m.lent] = m.stem; if (m.lent === CHANNELS - 1) { this.lent = null; ok(got); } }; this.send({ t: 'lend' }); }); }
   /** Mix the whole song down in the background, with the same engine as the desk. */
   async export(o: Omit<Order, 'job'> & { tail: number }, progress: (p: number) => void, cancelled: AbortSignal): Promise<{ blob: Blob; seconds: number }> {
     await this.ctx.resume();
-    const stems = await new Promise<Order['job']['stems']>((ok) => { const got: Order['job']['stems'] = []; this.lent = (m) => { got[m.lent] = m.stem; if (m.lent === CHANNELS - 1) { this.lent = null; ok(got); } }; this.send({ t: 'lend' }); });
+    const stems = await this.lend();
     const inline = (globalThis as { __DESK_EXPORT__?: string }).__DESK_EXPORT__;
     const w = new Worker(inline ? `data:text/javascript;charset=utf-8,${encodeURIComponent(inline)}` : exportUrl, { type: 'module' });
     try {

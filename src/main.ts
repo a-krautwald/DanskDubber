@@ -7,6 +7,7 @@ import './style.css';
 import { Desk } from './audio/host.ts';
 import { clearRange, NO_MOVES, type Mode, type Moves, type Pass } from './engine/automation.ts';
 import { compact, type Stem } from './audio/compact.ts';
+import { stemWav } from './export/files.ts';
 import { RIDDIMS, riddim, type Riddim } from './audio/riddims.ts';
 import { SWEEPS, WAVES } from './engine/siren.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
@@ -313,27 +314,46 @@ async function build() {
     catch { status.textContent = 'Autosave ran out of space in the browser. Save the project to a file to keep it safe.'; }
   }
   const halt = async () => { if (desk.playing) { await desk.play(false); showPlay(); } if (recording) setRec(false); };
+  /** A stem whose file has gone is still on the desk, so write it out again from there. */
+  async function rescue(): Promise<string[]> {
+    const lost: number[] = [];
+    for (const [c, s] of sources.entries()) if (s) try { await s.blob.slice(0, 1).arrayBuffer(); } catch { lost.push(c); }
+    if (!lost.length) return [];
+    const audio = await desk.lend(), out: string[] = [];
+    for (const c of lost) {
+      const a = audio[c], s = sources[c]!; if (!a) throw new Error(`${s.original} can no longer be read. Load it again on its strip, then save.`);
+      sources[c] = { original: s.original.replace(/\.[^.]+$/, '') + '.wav', ...await keep(new Blob([stemWav(a, view.rate)])) }; out.push(names[c]);
+    }
+    return out;
+  }
   async function save(as = false): Promise<boolean> {
     if (busy) return false;
     await halt();
     const file = `${title.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Untitled'}.dub`;
+    const was = title; let to = as ? null : handle, note = ''; // only kept once something has been written to it
     try {
-      if ((as || !handle) && 'showSaveFilePicker' in window) {
-        handle = await (window as unknown as { showSaveFilePicker(o: object): Promise<FileSystemFileHandle> }).showSaveFilePicker({ suggestedName: file, types: [{ description: 'DanskDubber project', accept: { 'application/x-danskdubber': ['.dub'] } }] });
-        title = handle.name.replace(/\.dub$/i, '');
+      if (!to && 'showSaveFilePicker' in window) {
+        to = await (window as unknown as { showSaveFilePicker(o: object): Promise<FileSystemFileHandle> }).showSaveFilePicker({ suggestedName: file, types: [{ description: 'DanskDubber project', accept: { 'application/x-danskdubber': ['.dub'] } }] });
       }
       busy = true; status.textContent = 'Saving…';
+      const saved = await rescue(); if (saved.length) note = ` The working copy of ${saved.join(' and ')} had gone missing, so it was saved from the desk’s memory instead.`;
+      if (to) title = to.name.replace(/\.dub$/i, '');
       const path = (c: number, s: Source) => `stems/${c + 1} ${s.original.replace(/[\\/]/g, '-')}`;
       const zip = await writeZip([{ name: 'project.json', blob: new Blob([JSON.stringify(snapshot(path))]) }, ...sources.flatMap((s, c) => s ? [{ name: path(c, s), blob: s.blob }] : [])]);
-      if (handle) {
-        const w = await handle.createWritable(); await w.write(zip); await w.close();
+      if (to) try {
+        const w = await to.createWritable(); await w.write(zip); await w.close(); handle = to;
         // Without autosave the stems may live inside the file just replaced, so read them from the new one.
-        if (!store) { const now = await readZip(await handle.getFile()); sources.forEach((s, c) => { const b = s && now.get(path(c, s)); if (s && b) s.blob = b; }); }
+        if (!store) { const now = await readZip(await to.getFile()); sources.forEach((s, c) => { const b = s && now.get(path(c, s)); if (s && b) s.blob = b; }); }
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') throw e;
+        console.warn(e); handle = null; download(zip, `${title}.dub`); dirty = false; named(title); void autosave();
+        status.textContent = `Chrome could not write to the place you chose, so ${title}.dub is in your downloads instead.${note}`; return true;
       } else download(zip, file);
       dirty = false; named(title); void autosave(); if (handle) void remember(handle);
-      status.textContent = `Saved ${title}.dub`;
+      status.textContent = `Saved ${title}.dub.${note}`;
       return true;
     } catch (e) {
+      title = was;
       if ((e as Error).name !== 'AbortError') { status.textContent = `Not saved. ${(e as Error).name === 'NotReadableError' ? 'One of the stem files has been moved or changed since you loaded it. Load it again, then save.' : (e as Error).message}`; }
       return false;
     } finally { busy = false; }
@@ -375,12 +395,12 @@ async function build() {
           const stem = await desk.decode(b);
           seconds[s.channel] = stem.seconds; desk.stem(s.channel, stem);
           sources[s.channel] = { original: s.original, ...(stored ? { blob: b, key: s.file } : await keep(b)) };
-        } catch { missing.push(s.original); names[s.channel] = 'Empty'; }
+        } catch { missing.push(s.original); }
       }
       desk.putLanes(Object.entries(p.moves).map(([id, m]) => [PARAM_INDEX.get(id)!, m]));
       showNames(); lanesChanged(); lightDivs(); looping = p.loop; setSection(p.section); refit = true;
     } finally { busy = false; quiet = false; }
-    return missing.length ? ` These stems could not be read: ${missing.join(', ')}.` : '';
+    return missing.length ? ` Your settings are here, but the audio for ${missing.join(', ')} is missing. Load it again on its own strip.` : '';
   }
   async function keep(b: Blob): Promise<{ blob: Blob; key?: string }> { try { if (store) return await store.keep(b); } catch { /* storage full: use the file itself */ } return { blob: b }; }
   async function openProject(f: File, h: FileSystemFileHandle | null) {
