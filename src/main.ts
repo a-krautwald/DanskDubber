@@ -10,17 +10,19 @@ import { compact, type Stem } from './audio/compact.ts';
 import type { Cover } from './export/cover.ts';
 import { noTags, stemWav, type Tags } from './export/files.ts';
 import { RIDDIMS, riddim, type Riddim } from './audio/riddims.ts';
-import { SWEEPS, WAVES } from './engine/siren.ts';
-import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
-import { button, el, fader, knob, momentary, toggle, vu } from './ui/controls.ts';
+import { CHANNELS, PARAMS, PARAM_INDEX } from './engine/params.ts';
+import { buildConsole } from './ui/console.ts';
+import { button, el } from './ui/controls.ts';
 import { ask, exportDialog, keysDialog } from './ui/dialogs.ts';
 import { FORMAT, packMoves, parseProject, type Project } from './project/format.ts';
+import { tidyNames } from './project/names.ts';
 import { forget, recents, remember, reopen, type Recent } from './project/recent.ts';
 import { Store } from './project/store.ts';
 import { readZip, writeZip } from './project/zip.ts';
 import { Heat } from './engine/heat.ts';
 import { riddimPicker } from './ui/picker.ts';
-import { charm } from './ui/charm.ts';
+import { keyboard } from './ui/keyboard.ts';
+import { guardWheel, layout } from './ui/layout.ts';
 import { smoke } from './ui/smoke.ts';
 import { midiPanel } from './ui/midi.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
@@ -30,32 +32,11 @@ import { timeline, type Section, type View } from './ui/timeline.ts';
 declare const __VERSION__: string;
 const desk = new Desk();
 const app = document.querySelector<HTMLElement>('#app')!;
-const pct = (v: number) => `${Math.round(v * 100)}`;
-const db = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
-const RED = '#a3231b', AMBER = '#b8611a', BLUE = '#2c5a80', CREAM = '#6d716f', BLACK = '#17191a';
-const ECHO_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'], SPRING_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 
 let bpm = RIDDIMS[0].bpm, preset: string | null = null;
 const names: string[] = new Array(CHANNELS).fill('Empty');
 /** Length of the user's own stem on each channel; 0 is empty. */
 const seconds: number[] = new Array(CHANNELS).fill(0);
-
-/** "Song_01_Kick.wav", "Song_02_Bass.wav" become "Kick", "Bass". */
-function tidyNames(files: string[]): string[] {
-  const base = files.map((f) => f.replace(/\.[^.]+$/, ''));
-  let cut = 0;
-  if (base.length > 1) {
-    while (base.every((b) => b[cut] !== undefined && b[cut].toLowerCase() === base[0][cut].toLowerCase())) cut++;
-    while (cut > 0 && !/[\s_\-.]/.test(base[0][cut - 1])) cut--;
-  }
-  return base.map((b) => b.slice(cut).replace(/^[\d\s_\-.]+(?=\D)/, '').replace(/_/g, ' ').trim() || b);
-}
-const meters: ReturnType<typeof vu>[] = [];
-
-function group(title: string, ...kids: HTMLElement[]) {
-  const g = el('div', 'group'); if (title) g.append(el('h3', '', title)); g.append(...kids); return g;
-}
-function row(...kids: HTMLElement[]) { const r = el('div', 'row'); r.append(...kids); return r; }
 
 async function build() {
   // Transport
@@ -80,8 +61,9 @@ async function build() {
   saveB.title = 'Shift-click: save as a new file';
   const picks = riddimPicker(RIDDIMS, (r) => void playRiddim(r), { list: recents, open: (r) => void openRecent(r), forget: (r) => forget(r.id) });
   const picker = el('input'); picker.type = 'file'; picker.accept = 'audio/*'; picker.multiple = true; picker.hidden = true;
+  let pickFor = -1;
   const panic = button('Kill all sound', 'Esc', 'panic');
-  const status = el('p', 'status', 'Building the test loop…'); status.setAttribute('role', 'status');
+  const status = el('p', 'status', 'Setting up the desk…'); status.setAttribute('role', 'status');
   top.append(h1, play, rewind, panic, tempoLab, tempo, tap, el('span', 'sep'), picks.toggle, load, newB, openB, saveB, expB, picker);
 
   const bar2 = el('div', 'recbar'); bar2.setAttribute('role', 'group'); bar2.setAttribute('aria-label', 'Recording moves');
@@ -93,159 +75,18 @@ async function build() {
   const loop = button('Loop', 'L', 'small'), fromB = button('Start', 'N', 'small'), toB = button('End', 'M', 'small'), punchB = button('Punch', 'O', 'small'), clearB = button('No section', '', 'small'), oneB = button('Bar 1 is here', '', 'small');
   punchB.title = 'Record only inside the section'; fromB.title = 'Section starts at the playhead'; toB.title = 'Section ends at the playhead'; oneB.title = 'Line the bar numbers up with the music';
   bar2.append(recB, modeBox, allB, noneB, undoB, redoB, el('span', 'sep'), el('span', 'cap2', 'Section'), fromB, toB, loop, punchB, clearB, oneB);
-  const main = el('main', 'desk');
-  const strips = el('section', 'strips'); strips.setAttribute('aria-label', 'Channels');
-  const tapes: HTMLElement[] = [];
-  let pickFor = -1;
-
-  for (let c = 0; c < CHANNELS; c++) {
-    const id = (n: string) => `ch${c}.${n}`, nm = () => `Channel ${c + 1}`;
-    const s = el('section', 'strip'); s.setAttribute('aria-label', nm());
-    const m = vu(nm()); meters.push(m);
-    const tape = el('button', 'tape', names[c]); tape.type = 'button'; tape.title = 'Click to load a stem, or drop a file on the strip';
-    tape.addEventListener('click', () => { pickFor = c; picker.multiple = false; picker.click(); });
-    tapes.push(tape);
-    s.append(m.node,
-      group('', row(
-        knob(desk, id('gain'), { label: 'Gain', name: `${nm()} input gain`, colour: RED, format: db }),
-        knob(desk, id('filter'), { label: 'Filter', name: `${nm()} filter`, colour: CREAM, format: (v) => Math.abs(v) < 0.02 ? 'Off' : `${v < 0 ? 'Lo pass' : 'Hi pass'} ${Math.round(Math.abs(v) * 100)}` }),
-        knob(desk, id('pan'), { label: 'Pan', name: `${nm()} pan`, colour: CREAM, format: (v) => Math.abs(v) < 0.02 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.round(Math.abs(v) * 100)}` }))),
-      group('', row(
-        knob(desk, id('low'), { label: 'Low', name: `${nm()} low`, colour: BLACK, format: db }),
-        knob(desk, id('mid'), { label: 'Mid', name: `${nm()} mid`, colour: BLACK, format: db }),
-        knob(desk, id('high'), { label: 'High', name: `${nm()} high`, colour: BLACK, format: db }))),
-      group('Echo', row(knob(desk, id('echo'), { label: 'Send', name: `${nm()} echo send`, colour: AMBER, size: 'mid', format: pct }),
-        momentary(desk, id('echoThrow'), 'Throw', `${nm()} throw into echo`, ECHO_KEYS[c], 'throw amber'))),
-      group('Spring', row(knob(desk, id('spring'), { label: 'Send', name: `${nm()} spring send`, colour: BLUE, size: 'mid', format: pct }),
-        momentary(desk, id('springThrow'), 'Throw', `${nm()} throw into spring`, SPRING_KEYS[c], 'throw blue'))),
-      row(toggle(desk, id('pre'), 'Pre', `${nm()} sends ignore mute and fader`, '', 'small'),
-        toggle(desk, id('solo'), 'Solo', `${nm()} solo`, '', 'small solo'), armButton(`ch${c}`, nm())),
-      toggle(desk, id('mute'), 'Mute', `${nm()} mute`, String(c + 1), 'mute'),
-      fader(desk, id('fader'), `${nm()} fader`), tape);
-    s.addEventListener('dragover', (e) => { e.preventDefault(); s.classList.add('drop'); });
-    s.addEventListener('dragleave', () => s.classList.remove('drop'));
-    s.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); s.classList.remove('drop'); void loadFiles([...(e.dataTransfer?.files ?? [])], c); });
-    strips.append(s);
-  }
-
-  // Effect returns
-  const ret = (title: string, key: string, other: string, otherId: string, colour: string, muteKey: string) => {
-    const s = el('section', 'strip return'); s.setAttribute('aria-label', `${title} return`);
-    const m = vu(title); meters.push(m);
-    s.append(m.node, group(`Into ${other}`, row(knob(desk, otherId, { label: 'Send', name: `${title} into ${other}`, colour, size: 'mid', format: pct }), armButton(key, title))),
-      toggle(desk, `${key}.mute`, 'Mute', `${title} mute`, muteKey, 'mute'), fader(desk, `${key}.level`, `${title} level`), el('div', 'dymo', title));
-    return s;
-  };
-  const returns = el('div', 'returns'), pairs = el('div', 'pairs');
-  pairs.append(ret('Echo', 'echo', 'spring', 'echo.toSpring', BLUE, '9'), ret('Spring', 'spring', 'echo', 'spring.toEcho', AMBER, '0'));
-  strips.append(returns);
-
-  // Effects rack
-  const rack = el('section', 'rack'); rack.setAttribute('aria-label', 'Effects');
-  const big = el('section', 'unit big');
-  const bigKnob = knob(desk, 'knob.step', { label: '', name: 'Big Knob high-pass filter', colour: RED, size: 'huge', steps: 10, format: (v) => { const f = KNOB_STEPS[Math.round(v)]; return !f ? 'Out' : f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`; } });
-  const scale = el('div', 'scale'); scale.setAttribute('aria-hidden', 'true');
-  KNOB_STEPS.forEach((f, i) => { const line = el('i'); line.style.rotate = `${-120 + 24 * i}deg`; scale.append(line); const t = el('span', '', !f ? 'out' : f >= 1000 ? `${f / 1000}k` : String(f)), a = (-120 + 24 * i) * Math.PI / 180; t.style.left = `${50 + 50 * Math.sin(a)}%`; t.style.top = `${50 - 50 * Math.cos(a)}%`; scale.append(t); });
-  bigKnob.querySelector('.dial')!.append(scale);
-  const where = el('select', 'where'); where.id = 'where';
-  const whereLab = el('label', 'lab', 'Filter on'); whereLab.htmlFor = 'where';
-  const phaseOn = el('select', 'where');
-  const fillWhere = () => {
-    for (const [box, id, places] of [[where, 'knob.assign', ['Whole mix', 'Echo return']], [phaseOn, 'phaser.assign', ['Whole mix', 'Echo return', 'Spring return']]] as const) {
-      box.replaceChildren(...[...names, ...places].map((n, i) => new Option(n === 'Empty' ? `Channel ${i + 1}` : n, String(i)))); box.value = String(desk.get(id));
-    }
-  };
-  /** A drop-down that is also a recordable control. */
-  const choice = (box: HTMLSelectElement, id: string, name: string) => {
-    box.dataset.id = id; box.setAttribute('aria-label', name); desk.watch(id, (v) => { box.value = String(v); });
-    box.addEventListener('change', () => { desk.set(id, Number(box.value)); box.blur(); });
-    return box;
-  };
-  fillWhere();
-  choice(where, 'knob.assign', 'Filter on'); choice(phaseOn, 'phaser.assign', 'Phaser on');
-  const side = el('div', 'side'); side.append(whereLab, where, knob(desk, 'knob.res', { label: 'Resonance', name: 'Big Knob resonance', colour: BLACK, format: pct }), el('p', 'hint', 'Keys , and . step it'));
-  const bigHead = el('div', 'head'); bigHead.append(el('h2', 'dymo', 'Hi pass filter'), armButton('knob', 'the hi pass filter'));
-  const beads = charm(); big.append(beads.node);
-  big.append(bigHead, row(bigKnob, side));
-
-  const echo = el('section', 'unit');
-  const sync = el('div', 'sync'); sync.setAttribute('role', 'group'); sync.setAttribute('aria-label', 'Echo time in step with the tempo');
-  const DIV: [string, number][] = [['1/8', 0.5], ['1/8.', 0.75], ['1/4T', 2 / 3], ['1/4', 1], ['1/4.', 1.5]];
-  const divs = DIV.map(([t, beats]) => { const b = button(t, '', 'small'); b.addEventListener('click', () => desk.tap('echo.time', 60000 / bpm * beats)); sync.append(b); return { b, beats }; });
-  const lightDivs = () => divs.forEach(({ b, beats }) => { const on = Math.abs(desk.get('echo.time') - 60000 / bpm * beats) < 1.5; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-  echo.append(el('h2', 'dymo', 'Tape echo'), row(
-    knob(desk, 'echo.time', { label: 'Time', name: 'Echo time', colour: AMBER, size: 'large', log: true, format: (v) => `${Math.round(v)} ms` }),
-    knob(desk, 'echo.feedback', { label: 'Feedback', name: 'Echo feedback', colour: RED, size: 'large', format: (v) => `${pct(v)}%` }),
-    knob(desk, 'echo.tone', { label: 'Tone', name: 'Echo tone', colour: BLACK, size: 'mid', log: true, format: (v) => `${(v / 1000).toFixed(1)}k` }),
-    knob(desk, 'echo.wow', { label: 'Wow', name: 'Echo wow and flutter', colour: BLACK, size: 'mid', format: pct })),
-  sync, momentary(desk, 'echo.push', 'Hold to run away', 'Hold to push echo feedback into self-oscillation', 'Z', 'wide'));
-  echo.classList.add('echo');
-  desk.watch('echo.time', lightDivs);
-
-  const spring = el('section', 'unit');
-  const kick = button('Kick the tank', 'X', 'wide'); kick.dataset.id = 'spring.kick';
-  const doKick = () => { void desk.kick(); kick.classList.add('on'); setTimeout(() => kick.classList.remove('on'), 120); };
-  kick.addEventListener('pointerdown', (e) => { if (!e.button) doKick(); });
-  kick.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat) doKick(); });
-  spring.append(el('h2', 'dymo', 'Spring reverb'), row(
-    knob(desk, 'spring.decay', { label: 'Decay', name: 'Spring decay', colour: BLUE, size: 'large', format: pct }),
-    knob(desk, 'spring.tone', { label: 'Tone', name: 'Spring tone', colour: BLACK, size: 'mid', format: pct }), kick));
-
-  const phaser = el('section', 'unit phaser'), pHead = el('div', 'head');
-  pHead.append(el('h2', 'dymo', 'Phaser'), toggle(desk, 'phaser.on', 'In', 'Phaser in or out', 'V', 'small in'), phaseOn, armButton('phaser', 'the phaser'));
-  phaser.append(pHead, row(
-    knob(desk, 'phaser.rate', { label: 'Rate', name: 'Phaser rate', colour: BLACK, size: 'mid', log: true, format: (v) => v < 1 ? `${(1 / v).toFixed(1)} s` : `${v.toFixed(1)} Hz` }),
-    knob(desk, 'phaser.depth', { label: 'Depth', name: 'Phaser depth', colour: BLACK, size: 'mid', format: pct }),
-    knob(desk, 'phaser.feedback', { label: 'Feedback', name: 'Phaser feedback', colour: BLACK, size: 'mid', format: pct })));
-
-  const siren = el('section', 'unit siren'), sHead = el('div', 'head');
-  sHead.append(el('h2', 'dymo', 'Siren'), armButton('siren', 'the siren'));
-  const pick = (id: string, name: string, items: string[]) => { const b = el('select', 'where'); items.forEach((t, i) => b.add(new Option(t, String(i)))); return choice(b, id, name); };
-  siren.append(sHead, row(
-    knob(desk, 'siren.pitch', { label: 'Pitch', name: 'Siren pitch', colour: RED, size: 'mid', log: true, format: (v) => `${Math.round(v)} Hz` }),
-    knob(desk, 'siren.rate', { label: 'Rate', name: 'Siren rate', colour: BLACK, size: 'mid', log: true, format: (v) => `${v.toFixed(1)} Hz` }),
-    knob(desk, 'siren.depth', { label: 'Depth', name: 'Siren depth', colour: BLACK, size: 'mid', format: pct })),
-  row(pick('siren.sweep', 'Siren sweep', SWEEPS), pick('siren.wave', 'Siren sound', WAVES)),
-  row(knob(desk, 'siren.level', { label: 'Level', name: 'Siren level', colour: CREAM, format: pct }), knob(desk, 'siren.echo', { label: 'Echo', name: 'Siren echo send', colour: AMBER, format: pct }),
-    momentary(desk, 'siren.sound', 'Hold', 'Hold to sound the siren', 'C', 'wide')));
-  returns.append(pairs, siren);
-
-  const master = el('section', 'unit master');
-  const ml = vu('Master left'), mr = vu('Master right'); meters.push(ml, mr);
-  const mm = el('div', 'pair'); mm.append(ml.node, mr.node);
-  const mHead = el('div', 'head'); mHead.append(el('h2', 'dymo', 'Master'), armButton('master', 'the master'));
-  // The meters live in the bridge, above everything else on that side
-  const bridge = el('div', 'bridge'); bridge.append(mm, el('div', 'plate', 'DanskDubber'));
-  master.append(mHead, row(
-    knob(desk, 'master.comp', { label: 'Squeeze', name: 'Master compressor', colour: BLUE, size: 'mid', format: pct }),
-    knob(desk, 'master.drive', { label: 'Tape', name: 'Master tape drive', colour: RED, size: 'mid', format: pct }),
-    knob(desk, 'master.fader', { label: 'Volume', name: 'Master volume', colour: CREAM, size: 'large', format: pct })));
-  rack.append(bridge, big, phaser, echo, spring, master);
-  main.append(strips, rack);
+  const { main, meters, tapes, beads, divs, lightDivs, fillWhere, doKick } = buildConsole(desk, { names, armButton, pickStem: (c) => { pickFor = c; picker.multiple = false; picker.click(); }, dropFiles: (f, c) => void loadFiles(f, c), beatMs: () => 60000 / bpm });
   const foot = el('footer', 'foot'); const load01 = el('span', 'load'), ver = el('p', 'ver'); const keysB = button('Keys', '?', 'small'); keysB.addEventListener('click', keysDialog);
   ver.append(load01, `Version ${__VERSION__}`); ver.append(keysB);
   foot.append(status, ver);
   const panel = movesPanel(view, (i) => clearMoves([i]));
   const body = el('div', 'console'); body.append(main, el('div', 'armrest'));
-  const deck = tapeDeck(view, line.wire, (c) => ({ outline: desk.outlines[c], name: names[c], heard: desk.get(`ch${c}.mute`) < 0.5 && (desk.get(`ch${c}.solo`) > 0.5 || !Array.from({ length: CHANNELS }, (_, i) => desk.get(`ch${i}.solo`)).some((x) => x > 0.5)) }));
+  const deck = tapeDeck(view, line.wire, () => {
+    const solo = names.map((_, c) => desk.get(`ch${c}.solo`) > 0.5), any = solo.includes(true);
+    return names.map((name, c) => ({ outline: desk.outlines[c], name, heard: desk.get(`ch${c}.mute`) < 0.5 && (solo[c] || !any) }));
+  });
   desk.onOutline = deck.renew;
-  // On wide displays the page may scroll, so the desk keeps its full size and the tape is tall. On narrower ones the faders and big knobs give way.
-  const roomy = () => innerWidth >= 1500;
-  const tapeB = button('Tape', '', 'small'); tapeB.title = 'Show or hide the tape'; line.tools.append(tapeB);
-  let reels = roomy() || innerHeight > 1040; try { const x = localStorage.getItem('danskdubber.tape'); if (x) reels = x === '1'; } catch { /* no memory here */ }
-  const arrange = () => {
-    const h = innerHeight, wide = roomy(), slim = reels && !wide && h < 1050, tall = reels && !wide ? slim ? 74 : 142 : 0, root = document.documentElement;
-    deck.node.hidden = !reels; tapeB.classList.toggle('on', reels); tapeB.setAttribute('aria-pressed', String(reels));
-    root.classList.toggle('slim', slim); root.classList.toggle('roomy', wide); root.classList.toggle('short', h - tall <= 1110); root.classList.toggle('tiny', h <= 860); root.style.setProperty('--deck', `${tall}px`);
-  };
-  tapeB.addEventListener('click', () => { reels = !reels; try { localStorage.setItem('danskdubber.tape', reels ? '1' : '0'); } catch { /* fine */ } arrange(); });
-  addEventListener('resize', arrange); arrange();
-  // The wheel turns whatever it starts on. If it starts on the bare desk it scrolls the page, and a knob that happens to pass under the pointer is left alone.
-  let spun = -1e9, scrolling = false;
-  addEventListener('wheel', (e) => {
-    if (e.timeStamp - spun > 350) scrolling = !(e.target as Element).closest?.('[data-id], .time, .oxide');
-    spun = e.timeStamp; if (scrolling) e.stopPropagation();
-  }, { capture: true, passive: true });
+  line.tools.append(layout(deck.node)); guardWheel();
   app.replaceChildren(top, line.node, deck.node, bar2, body, foot, panel.node);
 
   // Passes: what each recording changed, for undo and redo
@@ -367,7 +208,7 @@ async function build() {
       if (to) try {
         const w = await to.createWritable(); await w.write(zip); await w.close(); handle = to;
         // Without autosave the stems may live inside the file just replaced, so read them from the new one.
-        if (!store) { const now = await readZip(await to.getFile()); sources.forEach((s, c) => { const b = s && now.get(path(c, s)); if (s && b) s.blob = b; }); }
+        if (!store) { const now = await readZip(await to.getFile()); for (const [c, s] of sources.entries()) { const b = s && await now.get(path(c, s)); if (s && b) s.blob = b; } }
       } catch (e) {
         if ((e as Error).name === 'AbortError') throw e;
         console.warn(e); handle = null; download(zip, `${title}.dub`); dirty = false; named(title); void autosave();
@@ -389,7 +230,6 @@ async function build() {
     const a = await ask('Save your changes?', `${title} has changes that are not in a project file.`, 'Cancel', 'Don’t save', 'Save');
     return a === 'Save' ? save() : a === 'Don’t save';
   };
-  /** Put a project on the desk. find: where its stems are. */
   /** Synthesise a ready-made riddim a stem at a time, so whatever is playing carries on meanwhile. */
   async function band(id: string): Promise<Stem[]> {
     const r = riddim(id)!, out: Stem[] = [], it = r.render(view.rate);
@@ -400,6 +240,7 @@ async function build() {
       out.push(compact(n.value, null, view.rate));
     }
   }
+  /** Put a project on the desk. find: where its stems are. */
   async function apply(p: Project, find: (file: string) => Promise<Blob | null | undefined>, stored: boolean) {
     busy = true;
     const missing: string[] = [];
@@ -408,7 +249,7 @@ async function build() {
       await halt(); quiet = true;
       desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); desk.lanes.clear(); done = []; undone = []; desk.panic(); desk.seek(0);
       for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); sources[c] = null; seconds[c] = 0; }
-      tags = { ...p.tags }; const pic = p.cover ? await find(p.cover.file) : null; cover = pic ? await holdCover(new Blob([await pic.arrayBuffer()], { type: p.cover!.type }), p.cover!.type, stored ? p.cover!.file : undefined) : null;
+      tags = { ...p.tags }; cover = p.cover ? await loadCover(p.cover, find, stored) : null;
       preset = p.preset; bpm = view.bpm = p.bpm; tempo.value = String(+bpm.toFixed(1)); view.barOne = p.barOne;
       p.names.forEach((n, c) => { names[c] = n; }); showNames();
       for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, p.controls[d.id] ?? d.def);
@@ -427,17 +268,21 @@ async function build() {
     } finally { busy = false; quiet = false; }
     return missing.length ? ` Your settings are here, but the audio for ${missing.join(', ')} is missing. Load it again on its own strip.` : '';
   }
+  /** A cover that cannot be read is left out. It must never stop the music from loading. */
+  async function loadCover(c: NonNullable<Project['cover']>, find: (file: string) => Promise<Blob | null | undefined>, stored: boolean) {
+    try { const b = await find(c.file); return b && b.size < 20e6 ? await holdCover(new Blob([await b.arrayBuffer()], { type: c.type }), c.type, stored ? c.file : undefined) : null; } catch { return null; }
+  }
   /** The picture itself stays in memory, being small. The stored copy is only for the next visit. */
   async function holdCover(blob: Blob, type: Cover['type'], key?: string) { return { blob, type, key: key ?? (await keep(blob)).key }; }
   async function keep(b: Blob): Promise<{ blob: Blob; key?: string }> { try { if (store) return await store.keep(b); } catch { /* storage full: use the file itself */ } return { blob: b }; }
   async function openProject(f: File, h: FileSystemFileHandle | null) {
     if (busy) return;
     try {
-      const files = await readZip(f), json = files.get('project.json');
+      const files = await readZip(f), json = await files.get('project.json', 64e6);
       if (!json) throw new Error('This is not a DanskDubber project.');
       const p = parseProject(await json.text(), view.rate);
       if (!await mayLeave()) return;
-      const note = await apply(p, async (n) => files.get(n), false);
+      const note = await apply(p, (n) => files.get(n), false);
       handle = h; dirty = !!note; named(f.name.replace(/\.dub$/i, '')); void autosave(); if (h) void remember(h);
       status.textContent = `Opened ${title}.${note}`;
     } catch (e) { status.textContent = `Could not open ${f.name}. ${(e as Error).message}`; }
@@ -472,7 +317,7 @@ async function build() {
   saveB.addEventListener('click', (e) => void save(e.shiftKey));
   expB.addEventListener('click', async () => {
     if (busy) return; await halt();
-const start = { ...tags, title: tags.title || (preset || title === 'Untitled' ? `${title} Dub` : title) };
+    const start = { ...tags, title: tags.title || (preset || title === 'Untitled' ? `${title} Dub` : title) };
     const details = async (t: Tags, c: Pick<Cover, 'blob' | 'type'> | null) => { // saved with the project, so they need typing only once
       const same = c?.blob === cover?.blob; if (same && JSON.stringify(t) === JSON.stringify(tags)) return;
       tags = t; if (!same) cover = c ? await holdCover(c.blob, c.type) : null; touch();
@@ -526,6 +371,9 @@ const start = { ...tags, title: tags.title || (preset || title === 'Untitled' ? 
   addEventListener('drop', (e) => { e.preventDefault(); void loadFiles([...(e.dataTransfer?.files ?? [])], -1); });
   /** from: a channel, or -1 for the desk as a whole. Several files onto the desk replace what is there. */
   async function loadFiles(files: File[], from: number) {
+    try { await takeFiles(files, from); } catch (e) { busy = false; status.textContent = `The stems could not be loaded. ${(e as Error).message}`; }
+  }
+  async function takeFiles(files: File[], from: number) {
     if (!files.length) return;
     if (files.length === 1 && /\.dub$/i.test(files[0].name)) { void openProject(files[0], null); return; }
     if (busy) { status.textContent = 'Still loading the last stems. Try again in a moment.'; return; }
@@ -563,49 +411,7 @@ const start = { ...tags, title: tags.title || (preset || title === 'Untitled' ? 
     busy = false;
   }
 
-  // Keyboard: held keys are throws
-  const held: Record<string, string> = { KeyZ: 'echo.push', KeyC: 'siren.sound' };
-  ECHO_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.echoThrow`; });
-  SPRING_KEYS.forEach((k, c) => { held[`Key${k}`] = `ch${c}.springThrow`; });
-  const down = new Set<string>();
-  const letGo = (id: string) => { desk.set(id, 0); desk.touch(id, false); };
-  const release = () => { for (const k of down) letGo(held[k]); down.clear(); };
-  const flip = (id: string) => desk.set(id, desk.get(id) > 0.5 ? 0 : 1);
-  addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !(e.target instanceof HTMLInputElement)) {
-      const k = e.key.toLowerCase();
-      if (document.querySelector('dialog')) return;
-      if (k === 's') { e.preventDefault(); if (!e.repeat) void save(e.shiftKey); return; }
-      if (k === 'o') { e.preventDefault(); void open(); return; }
-      if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
-    }
-    if (document.querySelector('dialog')) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type === 'number') || e.target instanceof HTMLSelectElement) return;
-    const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
-    if (held[e.code]) { if (!e.repeat) { down.add(e.code); desk.touch(held[e.code], true); desk.set(held[e.code], 1); } }
-    else if (e.code === 'Comma' || e.code === 'Period') desk.set('knob.step', desk.get('knob.step') + (e.code === 'Period' ? 1 : -1));
-    else if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
-    else if (digit) { const n = Number(digit[1]); flip(n <= CHANNELS ? `ch${n - 1}.mute` : n === 9 ? 'echo.mute' : 'spring.mute'); }
-    else if (e.code === 'Space') playStop();
-    else if (e.code === 'KeyL') setLoop(!looping);
-    else if (e.code === 'KeyP') setRec(!recording);
-    else if (e.key === '?') keysDialog();
-    else if (e.code === 'KeyV') flip('phaser.on');
-    else if (e.code === 'KeyB') midi.flip();
-    else if (e.code === 'KeyO') setPunch();
-    else if (e.code === 'KeyN') setFrom();
-    else if (e.code === 'KeyM') setTo();
-    else if (e.code === 'KeyX') doKick();
-    else if (e.code === 'Home') desk.seek(0);
-    else if (e.code === 'Escape') desk.panic();
-    else return;
-    e.preventDefault();
-  });
-  addEventListener('keyup', (e) => {
-    if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) e.preventDefault();
-    if (down.delete(e.code)) letGo(held[e.code]);
-  });
-  addEventListener('blur', release);
+  keyboard(desk, { save: (as) => void save(as), open: () => void open(), undo, redo, play: playStop, loop: () => setLoop(!looping), record: () => setRec(!recording), map: () => midi.flip(), punch: setPunch, from: setFrom, to: setTo, kick: doKick });
 
   // Smoke: channels when they overload, the echo when it runs away, the spring when it is hammered
   const haze = smoke(), heats = Array.from({ length: CHANNELS + 2 }, (_, i) => new Heat(i < CHANNELS ? 1 : i === CHANNELS ? 0.8 : 0.75));

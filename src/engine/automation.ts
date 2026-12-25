@@ -222,7 +222,7 @@ export class Automation {
     for (const i of [...this.writes.keys()]) if (!this.can(i, pos)) this.end(i, pos, false);
     if (this.playing) { this.enter(pos); this.plan(pos - 1); }
   }
-  /** Undo, redo, clear and (later) project loading. */
+  /** Undo, redo, clear and project loading. */
   setLane(i: number, m: Moves, pos: number) {
     this.writes.delete(i);
     this.lanes[i] = m;

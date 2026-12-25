@@ -44,12 +44,14 @@ export function parseProject(text: string, rate: number): Project {
   }
   const tags = noTags(); for (const k of TAGS) { const x = (p.tags as Partial<Tags> | undefined)?.[k]; if (typeof x === 'string') tags[k] = x.slice(0, 1000); }
   const pic = p.cover, cover = pic && typeof pic.file === 'string' ? { file: pic.file, type: pic.type === 'image/png' ? 'image/png' as const : 'image/jpeg' as const } : null;
+  const stems = new Map<number, StemRef>(); // one a channel, whatever the file claims
+  for (const x of Array.isArray(p.stems) ? p.stems : []) if (Number.isInteger(x?.channel) && x.channel >= 0 && x.channel < CHANNELS && typeof x.file === 'string' && !stems.has(x.channel)) stems.set(x.channel, { channel: x.channel, file: x.file, original: String(x.original ?? x.file).slice(0, 300) });
   const s = p.section, from = time(s?.from), to = time(s?.to);
   return {
     app: 'DanskDubber', format: FORMAT, version: String(p.version ?? ''), name: String(p.name ?? 'Untitled').slice(0, 200), rate,
     bpm: num(p.bpm, 40, 200, 72), barOne: time(p.barOne), section: s && to > from ? { from, to } : null, loop: p.loop !== false, preset,
     names: Array.from({ length: CHANNELS }, (_, c) => String(p.names?.[c] ?? 'Empty').slice(0, 200)),
-    stems: (Array.isArray(p.stems) ? p.stems : []).filter((x) => Number.isInteger(x?.channel) && x.channel >= 0 && x.channel < CHANNELS && typeof x.file === 'string').map((x) => ({ channel: x.channel, file: x.file, original: String(x.original ?? x.file) })),
+    stems: [...stems.values()],
     tags, cover, controls, moves,
   };
 }

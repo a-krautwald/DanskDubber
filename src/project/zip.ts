@@ -37,25 +37,46 @@ export async function writeZip(entries: Entry[]): Promise<Blob> {
   return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
 }
 
-export async function readZip(file: Blob): Promise<Map<string, Blob>> {
+/** What this app is willing to open. Real projects stay far below: one entry a stem, and a few megabytes of settings. */
+const MOST_ENTRIES = 1000, LARGEST = 2e9;
+/** Unpacks a squeezed entry, and stops if there turns out to be more in it than the file says. */
+async function inflate(blob: Blob, size: number): Promise<Blob> {
+  const from = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), parts: BlobPart[] = [];
+  for (let got = 0; ;) {
+    const { done, value } = await from.read(); if (done) break;
+    got += value.length; if (got > size) { void from.cancel(); throw new Error('The project file is damaged.'); }
+    parts.push(value as Uint8Array<ArrayBuffer>);
+  }
+  return new Blob(parts);
+}
+export interface Unzipped { /** Undefined if there is no such entry. limit: the largest that makes sense here, in bytes. */ get(name: string, limit?: number): Promise<Blob | undefined> }
+
+/** Reads only the table of contents. Each entry is fetched when it is asked for. */
+export async function readZip(file: Blob): Promise<Unzipped> {
   const from = Math.max(0, file.size - 65557), tail = new DataView(await file.slice(from).arrayBuffer());
   let e = tail.byteLength - 22; while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw new Error('This is not a DanskDubber project.');
   const count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), start = tail.getUint32(e + 16, true);
-  const dir = new DataView(await file.slice(start, start + size).arrayBuffer()), out = new Map<string, Blob>();
+  if (count > MOST_ENTRIES || size > 1e6) throw new Error('This is not a DanskDubber project.');
+  const dir = new DataView(await file.slice(start, start + size).arrayBuffer()), out = new Map<string, { method: number; packed: number; full: number; at: number }>();
   for (let i = 0, p = 0; i < count; i++) {
     if (p + 46 > dir.byteLength || dir.getUint32(p, true) !== 0x02014b50) throw new Error('The project file is damaged.');
-    const method = dir.getUint16(p + 10, true), packed = dir.getUint32(p + 20, true), nameLen = dir.getUint16(p + 28, true), at = dir.getUint32(p + 42, true);
-    const name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, nameLen));
-    const local = new DataView(await file.slice(at, at + 30).arrayBuffer());
-    if (local.byteLength < 30) throw new Error('The project file is damaged.');
-    const body = at + 30 + local.getUint16(26, true) + local.getUint16(28, true);
-    if (body + packed > file.size) throw new Error('The project file is incomplete.');
-    let blob = file.slice(body, body + packed);
-    if (method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob(); // re-zipped by another program
-    else if (method !== 0) throw new Error('The project file uses a compression this app cannot read.');
-    out.set(name, blob);
+    const nameLen = dir.getUint16(p + 28, true); if (p + 46 + nameLen > dir.byteLength) throw new Error('The project file is damaged.');
+    const entry = { method: dir.getUint16(p + 10, true), packed: dir.getUint32(p + 20, true), full: dir.getUint32(p + 24, true), at: dir.getUint32(p + 42, true) };
+    if (entry.at + 30 + entry.packed > file.size) throw new Error('The project file is incomplete.');
+    out.set(new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, nameLen)), entry);
     p += 46 + nameLen + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
   }
-  return out;
+  return { async get(name, limit = LARGEST) {
+    const f = out.get(name); if (!f) return undefined;
+    if (Math.max(f.packed, f.full) > limit) throw new Error('The project file holds something too large to open.');
+    const local = new DataView(await file.slice(f.at, f.at + 30).arrayBuffer());
+    if (local.byteLength < 30) throw new Error('The project file is damaged.');
+    const body = f.at + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+    if (body + f.packed > file.size) throw new Error('The project file is incomplete.');
+    const blob = file.slice(body, body + f.packed);
+    if (f.method === 0) return blob;
+    if (f.method === 8) return inflate(blob, f.full); // re-zipped by another program
+    throw new Error('The project file uses a compression this app cannot read.');
+  } };
 }

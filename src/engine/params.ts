@@ -1,4 +1,4 @@
-// Every control on the desk, described once. The UI, the engine and (later)
+// Every control on the desk, described once. The interface, the engine,
 // automation and MIDI all address controls by these ids.
 export const CHANNELS = 8;
 

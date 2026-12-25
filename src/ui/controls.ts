@@ -109,7 +109,7 @@ export function vu(name: string): { node: HTMLElement; feed: (peak: number) => v
   <g class="ticks">${[-20, -10, -5, -3, 0, 3].map((d, i) => { const a = (-44 + [0, 24, 42, 52, 66, 88][i]) * Math.PI / 180, x = 50 + 56 * Math.sin(a), y = 72 - 56 * Math.cos(a), x2 = 50 + 61 * Math.sin(a), y2 = 72 - 61 * Math.cos(a); return `<line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}"/><text x="${50 + 65 * Math.sin(a)}" y="${74 - 65 * Math.cos(a)}">${Math.abs(d)}</text>`; }).join('')}</g>
   <line class="needle" x1="50" y1="72" x2="50" y2="18"/></svg>`;
   const needle = node.querySelector<SVGLineElement>('.needle')!;
-  let level = 0, shown = 0;
+  let level = 0, shown = 0, was = '';
   return {
     node,
     feed: (p) => { level = Math.max(level, p); },
@@ -117,7 +117,7 @@ export function vu(name: string): { node: HTMLElement; feed: (peak: number) => v
       shown += (level - shown) * (level > shown ? 0.3 : 0.1); level *= 0.88;
       const db = 20 * Math.log10(shown + 1e-5) + 6; // peak to roughly VU
       const deg = -46 + 92 * clamp01(Math.pow(10, db / 40) / 1.19);
-      needle.setAttribute('transform', `rotate(${deg.toFixed(1)} 50 72)`);
+      const turn = deg.toFixed(1); if (turn !== was) { was = turn; needle.setAttribute('transform', `rotate(${turn} 50 72)`); }
     },
   };
 }

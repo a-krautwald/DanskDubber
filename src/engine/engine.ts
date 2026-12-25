@@ -147,7 +147,7 @@ export class Engine {
   setLane(i: number, m: Moves) { this.auto.setLane(i, m, this.pos); }
   current(i: number): number { return this.target[i]; }
   private aim(i: number, v: number) {
-    if (i === this.I.kick) { if (v > 0.5) this.spring.kick(); return; }
+    if (i === this.I.kick) { if (v > 0.5) { this.spring.kick(); this.silent = 0; } return; }
     this.target[i] = v; this.moving.add(i);
   }
 
@@ -181,8 +181,17 @@ export class Engine {
   /** Position to show: a run-up counts as already being at its destination. */
   get place(): number { return this.goal >= 0 ? this.goal : this.jump >= 0 ? this.jump : this.pos; }
 
-  /** What the audio device calls: process(), plus the silent run-up. */
+  /** Blocks of silence so far while stopped. After about a second the desk rests, until something is played or moved. */
+  private silent = 0;
+  /** What the audio device calls: process(), plus the silent run-up and a rest when there is nothing to hear. */
   render(L: Float32Array, R: Float32Array, n = L.length) {
+    const still = !this.playing && this.jump < 0 && this.goal < 0 && !this.moving.size && this.value[this.I.fb] <= 1 && this.value[this.I.snd] < 0.5;
+    if (!still) this.silent = 0;
+    if (this.silent * n > this.fs) { L.fill(0); R.fill(0); return; }
+    this.perform(L, R, n);
+    if (still) { let top = 0; for (let i = 0; i < n; i++) top = Math.max(top, Math.abs(L[i]), Math.abs(R[i])); this.silent = top < 1e-7 ? this.silent + 1 : 0; }
+  }
+  private perform(L: Float32Array, R: Float32Array, n: number) {
     if (this.jump >= 0) {
       this.process(L, R, n);
       for (let i = 0; i < n; i++) { const g = 1 - (i + 1) / n; L[i] *= g; R[i] *= g; }

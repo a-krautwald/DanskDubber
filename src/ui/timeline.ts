@@ -9,9 +9,9 @@ export interface View {
   /** Times of all recorded moves. */
   marks: number[];
 }
-export const beatLength = (v: View) => 60 / v.bpm * v.rate;
+const beatLength = (v: View) => 60 / v.bpm * v.rate;
 /** Bar and beat at a position, counting from 1. Before bar 1 the bars run 0, -1 and so on. */
-export function barBeat(v: View, pos: number): [number, number] {
+function barBeat(v: View, pos: number): [number, number] {
   const n = Math.floor((pos - v.barOne) / beatLength(v) + 1e-6);
   return [Math.floor(n / 4) + 1, ((n % 4) + 4) % 4 + 1];
 }
@@ -77,46 +77,57 @@ export function timeline(view: View, seek: (s: number) => void, select: (s: Sect
     seek(Math.min(view.length - 1, Math.max(0, Math.round(view.barOne + (Math.round((view.pos - view.barOne) / b) + d) * b))));
   });
 
-  let shown = '', lastPos = 0;
-  const draw = () => {
-    const w = box.clientWidth, H = box.clientHeight, k = devicePixelRatio || 1;
-    if (c.width !== Math.round(w * k) || c.height !== Math.round(H * k)) { c.width = Math.round(w * k); c.height = Math.round(H * k); }
-    g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, H);
-    if (!view.length) return;
-    // Turn the page when the playhead leaves the screen, or jumps
-    const span = view.end - view.start;
-    if (!held && view.pos !== lastPos && (view.pos < view.start || view.pos > view.end) && span < view.length) show(view.pos - span * 0.04, span);
-    lastPos = view.pos;
+  // Everything but the playhead is drawn once and kept, until something on it changes
+  const page = document.createElement('canvas'), p = page.getContext('2d')!;
+  const print = (w: number, H: number, k: number) => {
+    page.width = c.width; page.height = c.height; p.setTransform(k, 0, 0, k, 0, 0);
     const h = H - OVER, X = (s: number) => (s - view.start) / (view.end - view.start) * w, beat = beatLength(view), px = beat / (view.end - view.start) * w;
-    const [bar, bt] = barBeat(view, view.pos);
     const first = Math.floor((view.start - view.barOne) / beat), last = Math.ceil((view.end - view.barOne) / beat);
     let every = 1; while (px * 4 * every < 38) every *= 2;
-    for (let n = Math.floor(first / 4); n * 4 <= last; n++) { if (n % 2) continue; const x = X(view.barOne + n * 4 * beat); g.fillStyle = '#ffffff0c'; g.fillRect(x, 0, px * 4, h); }
+    for (let n = Math.floor(first / 4); n * 4 <= last; n++) { if (n % 2) continue; const x = X(view.barOne + n * 4 * beat); p.fillStyle = '#ffffff0c'; p.fillRect(x, 0, px * 4, h); }
     if (view.section) {
       const a = X(view.section.from), b = X(view.section.to);
-      g.fillStyle = view.punch ? '#b3261e88' : view.loop ? '#d98e1f66' : '#ffffff2b'; g.fillRect(a, 0, b - a, h);
-      g.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; g.fillRect(a, 0, 3, h); g.fillRect(b - 3, 0, 3, h);
+      p.fillStyle = view.punch ? '#b3261e88' : view.loop ? '#d98e1f66' : '#ffffff2b'; p.fillRect(a, 0, b - a, h);
+      p.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; p.fillRect(a, 0, 3, h); p.fillRect(b - 3, 0, 3, h);
     }
-    if (px >= 10) { g.fillStyle = view.recording ? '#ff5a4d44' : '#ffffff2e'; g.fillRect(X(view.barOne + ((bar - 1) * 4 + bt - 1) * beat), h * 0.5, px, h * 0.5); } // the beat being played
-    g.textBaseline = 'top';
+    p.textBaseline = 'top';
     for (let n = first; n <= last; n++) {
       const x = X(view.barOne + n * beat), down1 = ((n % 4) + 4) % 4 === 0, m = Math.floor(n / 4);
       if (down1) {
         if (((m % every) + every) % every) continue;
-        g.fillStyle = '#e9dfc4'; g.fillRect(x, 0, 1.5, h); g.font = `700 ${h > 60 ? 19 : 16}px ${FONT}`; g.fillText(String(m + 1), x + 6, 5);
-        if (px >= 30) { g.fillStyle = '#b9b199'; g.font = `500 13px ${FONT}`; g.fillText('1', x + 6, h * 0.62); }
+        p.fillStyle = '#e9dfc4'; p.fillRect(x, 0, 1.5, h); p.font = `700 ${h > 60 ? 19 : 16}px ${FONT}`; p.fillText(String(m + 1), x + 6, 5);
+        if (px >= 30) { p.fillStyle = '#b9b199'; p.font = `500 13px ${FONT}`; p.fillText('1', x + 6, h * 0.62); }
       } else if (px >= 6) {
-        g.fillStyle = '#7f8c84'; g.fillRect(x, h * 0.5, 1, h * 0.5);
-        if (px >= 30) { g.fillStyle = '#b9b199'; g.font = `500 13px ${FONT}`; g.fillText(String(((n % 4) + 4) % 4 + 1), x + 6, h * 0.62); }
+        p.fillStyle = '#7f8c84'; p.fillRect(x, h * 0.5, 1, h * 0.5);
+        if (px >= 30) { p.fillStyle = '#b9b199'; p.font = `500 13px ${FONT}`; p.fillText(String(((n % 4) + 4) % 4 + 1), x + 6, h * 0.62); }
       }
     }
-    g.fillStyle = '#8fd07a'; let lastX = -9;
-    for (const t of view.marks) { if (t < view.start || t > view.end) continue; const x = Math.round(X(t)); if (x > lastX + 1) { g.fillRect(x, h - 6, 2, 5); lastX = x; } }
+    p.fillStyle = '#8fd07a'; let lastX = -9;
+    for (const t of view.marks) { if (t < view.start || t > view.end) continue; const x = Math.round(X(t)); if (x > lastX + 1) { p.fillRect(x, h - 6, 2, 5); lastX = x; } }
     // Whole song
     const O = (s: number) => s / view.length * w;
-    g.fillStyle = '#1f2e28'; g.fillRect(0, h, w, OVER); g.fillStyle = '#5f7a6d'; g.fillRect(O(view.start), h + 2, Math.max(4, O(view.end) - O(view.start)), OVER - 4);
-    if (view.section) { g.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; g.fillRect(O(view.section.from), h + 2, Math.max(2, O(view.section.to) - O(view.section.from)), 3); }
-    g.fillStyle = '#8fd07a'; lastX = -9; for (const t of view.marks) { const x = Math.round(O(t)); if (x > lastX + 1) { g.fillRect(x, h + 9, 2, 4); lastX = x; } }
+    p.fillStyle = '#1f2e28'; p.fillRect(0, h, w, OVER); p.fillStyle = '#5f7a6d'; p.fillRect(O(view.start), h + 2, Math.max(4, O(view.end) - O(view.start)), OVER - 4);
+    if (view.section) { p.fillStyle = view.punch ? '#ff9a8f' : '#f0a93a'; p.fillRect(O(view.section.from), h + 2, Math.max(2, O(view.section.to) - O(view.section.from)), 3); }
+    p.fillStyle = '#8fd07a'; lastX = -9; for (const t of view.marks) { const x = Math.round(O(t)); if (x > lastX + 1) { p.fillRect(x, h + 9, 2, 4); lastX = x; } }
+  };
+  let shown = '', lastPos = 0, printed = '', marks: number[] | null = null, was = '';
+  document.fonts?.addEventListener('loadingdone', () => { printed = ''; });
+  const draw = () => {
+    const w = box.clientWidth, H = box.clientHeight, k = devicePixelRatio || 1;
+    // Turn the page when the playhead leaves the screen, or jumps
+    const span = view.end - view.start;
+    if (view.length && !held && view.pos !== lastPos && (view.pos < view.start || view.pos > view.end) && span < view.length) show(view.pos - span * 0.04, span);
+    lastPos = view.pos;
+    const s1 = view.section, key = [w, H, k, view.start, view.end, view.length, view.bpm, view.barOne, s1?.from, s1?.to, view.punch, view.loop].join(), now = `${view.pos} ${view.recording}`;
+    const same = key === printed && marks === view.marks; if (same && now === was) return;
+    was = now;
+    if (c.width !== Math.round(w * k) || c.height !== Math.round(H * k)) { c.width = Math.round(w * k); c.height = Math.round(H * k); }
+    if (!same) { printed = key; marks = view.marks; if (view.length) print(w, H, k); }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
+    if (!view.length || !c.width || !c.height) return;
+    g.drawImage(page, 0, 0); g.setTransform(k, 0, 0, k, 0, 0);
+    const h = H - OVER, X = (s: number) => (s - view.start) / (view.end - view.start) * w, O = (s: number) => s / view.length * w, beat = beatLength(view), px = beat / (view.end - view.start) * w, [bar, bt] = barBeat(view, view.pos);
+    if (px >= 10) { g.fillStyle = view.recording ? '#ff5a4d44' : '#ffffff2e'; g.fillRect(X(view.barOne + ((bar - 1) * 4 + bt - 1) * beat), h * 0.5, px, h * 0.5); } // the beat being played
     g.fillStyle = view.recording ? '#ff5a4d' : '#fff'; g.fillRect(X(view.pos) - 1, 0, 2.5, h); g.fillRect(O(view.pos) - 1, h, 2, OVER);
 
     const text = `${bar}.${bt}`, s = view.pos / view.rate;

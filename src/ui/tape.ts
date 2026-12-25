@@ -22,7 +22,7 @@ function reel(side: 'left' | 'right') {
 }
 
 /** Eight tracks of tape, printed with what is on them. Shares the timeline's zoom, so the two always line up. */
-export function tapeDeck(view: View, wire: (box: HTMLElement) => void, track: (c: number) => { outline: Outline | null; name: string; heard: boolean }) {
+export function tapeDeck(view: View, wire: (box: HTMLElement) => void, tracks: () => { outline: Outline | null; name: string; heard: boolean }[]) {
   const node = el('section', 'deck'); node.setAttribute('aria-label', 'Tape');
   const left = reel('left'), right = reel('right'), box = el('div', 'oxide'), c = el('canvas'), g = c.getContext('2d')!;
   box.append(c); node.append(left.node, box, right.node); wire(box);
@@ -30,11 +30,11 @@ export function tapeDeck(view: View, wire: (box: HTMLElement) => void, track: (c
   let printed = '', shown = '', last = 0, version = 0;
   document.fonts?.addEventListener('loadingdone', () => { shown = ''; });
 
-  const ink = (W: number, H: number) => { // the slow part, only when something has changed
+  const ink = (W: number, H: number, list: ReturnType<typeof tracks>) => { // the slow part, only when something has changed
     print.width = W; print.height = H; pg.fillStyle = '#dcb681';
     const row = H / CHANNELS, per = (view.end - view.start) / W;
     for (let t = 0; t < CHANNELS; t++) {
-      const o = track(t).outline; if (!o) continue;
+      const o = list[t].outline; if (!o) continue;
       const n = o.data.length / 2, mid = (t + 0.5) * row, amp = row * 0.46 / 127; const peaks = new Path2D(), body = new Path2D();
       for (let x = 0; x < W; x++) {
         const a = Math.floor((view.start + x * per) / o.step), b = Math.min(n, Math.max(a + 1, Math.floor((view.start + (x + 1) * per) / o.step))); if (a >= n) break;
@@ -50,11 +50,11 @@ export function tapeDeck(view: View, wire: (box: HTMLElement) => void, track: (c
     const f = view.length ? view.pos / view.length : 0, by = calm.matches ? 0 : Math.max(-0.12, Math.min(0.12, gone));
     left.wind(1 - f, by); right.wind(f, by);
     const w = box.clientWidth, h = box.clientHeight, k = devicePixelRatio || 1, W = Math.round(w * k), H = Math.round(h * k); if (!W || !H) return;
-    const tracks = Array.from({ length: CHANNELS }, (_, t) => track(t));
-    let moving = false; tracks.forEach((t, i) => { const to = t.heard ? 1 : 0.22, d = to - light[i]; light[i] = Math.abs(d) < 0.02 ? to : light[i] + d * 0.3; if (light[i] !== to) moving = true; });
-    const page = [view.start, view.end, view.length, W, H, version].join(), s = view.section, now = [page, view.pos, s?.from, s?.to, view.recording, light.join(), tracks.map((t) => t.name).join('|')].join();
+    const list = tracks();
+    let moving = false; list.forEach((t, i) => { const to = t.heard ? 1 : 0.22, d = to - light[i]; light[i] = Math.abs(d) < 0.02 ? to : light[i] + d * 0.3; if (light[i] !== to) moving = true; });
+    const page = [view.start, view.end, view.length, W, H, version].join(), s = view.section, now = [page, view.pos, s?.from, s?.to, view.recording, light.join(), list.map((t) => t.name).join('|')].join();
     if (now === shown && !moving) return; shown = now;
-    if (page !== printed) { printed = page; ink(W, H); }
+    if (page !== printed) { printed = page; ink(W, H, list); }
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
     const row = h / CHANNELS; g.fillStyle = '#0000003d'; g.setTransform(k, 0, 0, k, 0, 0); for (let t = 1; t < CHANNELS; t++) g.fillRect(0, t * row - 0.5, w, 1);
@@ -67,7 +67,7 @@ export function tapeDeck(view: View, wire: (box: HTMLElement) => void, track: (c
     // Where a section starts and ends, the tape has been cut and spliced
     if (s) for (const p of [s.from, s.to]) { const x = X(p); g.fillStyle = '#f2ead6d9'; g.beginPath(); g.moveTo(x - 1, 0); g.lineTo(x + 5, 0); g.lineTo(x + 1, h); g.lineTo(x - 5, h); g.fill(); g.strokeStyle = '#2a180d'; g.lineWidth = 1; g.beginPath(); g.moveTo(x + 2, 0); g.lineTo(x - 2, h); g.stroke(); }
     g.font = `400 ${Math.min(13, row * 0.8)}px 'Permanent Marker', cursive`; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 4;
-    tracks.forEach((t, i) => { if (!t.outline) return; g.globalAlpha = t.heard ? 1 : 0.6; g.strokeStyle = '#22130a'; g.strokeText(t.name, 7, (i + 0.54) * row); g.fillStyle = '#fff6de'; g.fillText(t.name, 7, (i + 0.54) * row); }); g.globalAlpha = 1;
+    list.forEach((t, i) => { if (!t.outline) return; g.globalAlpha = t.heard ? 1 : 0.6; g.strokeStyle = '#22130a'; g.strokeText(t.name, 7, (i + 0.54) * row); g.fillStyle = '#fff6de'; g.fillText(t.name, 7, (i + 0.54) * row); }); g.globalAlpha = 1;
     g.fillStyle = view.recording ? '#ff5a4d' : '#fff'; g.fillRect(X(view.pos) - 1, 0, 2.5, h);
   } };
 }

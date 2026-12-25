@@ -26,3 +26,16 @@ for (const at of [0, CHANNELS, CHANNELS + 1, CHANNELS + 2]) test(`a stopped desk
   e.play(true); run(2); e.play(false); run(30);
   assert.deepEqual(denormals(e), []); assert.ok([...a, ...b].every((x) => Math.abs(x) < 1e-4));
 });
+
+test('a silent desk rests, and wakes for anything that should be heard or shown', () => {
+  const fs = 48000, a = new Float32Array(128), b = new Float32Array(128);
+  const wakes: [string, (e: Engine) => void][] = [['playing', (e) => e.play(true)], ['the siren', (e) => e.set('siren.sound', 1)], ['the spring tank', (e) => e.set('spring.kick', 1)]];
+  for (const [name, wake] of wakes) {
+    const e = new Engine(fs), run = (s: number) => { let top = 0; for (let i = 0; i < s * 375; i++) { e.render(a, b); for (const x of a) top = Math.max(top, Math.abs(x)); } return top; };
+    e.setStem(0, Float32Array.from({ length: fs * 2 }, (_, i) => 0.4 * Math.sin(i * 0.05))); e.set('ch0.echo', 0.8);
+    e.play(true); run(1); e.play(false); assert.ok(run(0.3) > 1e-3, 'the echo rings on after stopping'); run(40);
+    let ran = 0; const real = e.process.bind(e); e.process = (...x) => { ran++; real(...x); };
+    run(2); assert.equal(ran, 0, 'resting'); e.set('ch0.fader', 0.3); run(0.2); assert.ok(ran > 0, 'a fader wakes it');
+    run(5); ran = 0; run(1); assert.equal(ran, 0, 'resting again'); wake(e); assert.ok(run(0.5) > 1e-3, `${name} is heard at once`);
+  }
+});

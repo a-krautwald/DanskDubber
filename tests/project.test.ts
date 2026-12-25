@@ -22,10 +22,10 @@ test('project files come back byte for byte, and other zip programs can read the
   const z = await writeZip([{ name: 'project.json', blob: new Blob(['{"a":1}']) }, { name: 'stems/1 Trommer æøå.wav', blob: new Blob([bytes]) }]);
   writeFileSync(f, new Uint8Array(await z.arrayBuffer()));
   const back = await readZip(z);
-  assert.equal(await back.get('project.json')!.text(), '{"a":1}'); assert.deepEqual(new Uint8Array(await back.get('stems/1 Trommer æøå.wav')!.arrayBuffer()), bytes);
+  assert.equal(await (await back.get('project.json'))!.text(), '{"a":1}'); assert.deepEqual(new Uint8Array(await (await back.get('stems/1 Trommer æøå.wav'))!.arrayBuffer()), bytes);
   const py = 'import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(z.namelist()[1])\no=zipfile.ZipFile(sys.argv[1]+".zip","w",zipfile.ZIP_DEFLATED)\n[o.writestr(n,z.read(n)) for n in z.namelist()];o.close()';
   assert.equal(execFileSync('python3', ['-c', py, f], { env: { ...process.env, PYTHONIOENCODING: 'utf8' } }).toString().trim(), 'stems/1 Trommer æøå.wav');
-  const again = await readZip(new Blob([readFileSync(`${f}.zip`)])); assert.deepEqual(new Uint8Array(await again.get('stems/1 Trommer æøå.wav')!.arrayBuffer()), bytes);
+  const again = await readZip(new Blob([readFileSync(`${f}.zip`)])); assert.deepEqual(new Uint8Array(await (await again.get('stems/1 Trommer æøå.wav'))!.arrayBuffer()), bytes);
   await assert.rejects(readZip(new Blob(['not a zip at all'])), /not a DanskDubber/); await assert.rejects(readZip(z.slice(0, z.size - 100)), /not a DanskDubber|damaged|incomplete/);
 });
 
