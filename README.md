@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Version 1.7.2.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.8.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -33,6 +33,10 @@ Built for desktop Chrome with mouse and keyboard. Everything runs in the browser
 A channel that is running too hot lets out a puff of smoke. Turn down its gain or fader.
 
 Knobs and faders: drag up and down, use the wheel, or focus and use the arrow keys. Shift gives fine control and double-click resets.
+
+## The tape
+
+Under the timeline, each stem's waveform is printed on its own track of an eight-track tape. It follows the timeline: click to jump, drag to select bars, use the wheel to zoom. Muted tracks are dimmed, and the edges of a section show as splices. The Tape button beside the timeline hides it, which gives the faders more room; on low screens it starts hidden.
 
 ## Recording moves
 

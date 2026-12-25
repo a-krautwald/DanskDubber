@@ -23,6 +23,7 @@ import { charm } from './ui/charm.ts';
 import { smoke } from './ui/smoke.ts';
 import { midiPanel } from './ui/midi.ts';
 import { moveName, movesPanel } from './ui/moves.ts';
+import { tapeDeck } from './ui/tape.ts';
 import { timeline, type Section, type View } from './ui/timeline.ts';
 
 declare const __VERSION__: string;
@@ -225,7 +226,19 @@ async function build() {
   foot.append(status, ver);
   const panel = movesPanel(view, (i) => clearMoves([i]));
   const body = el('div', 'console'); body.append(main, el('div', 'armrest'));
-  app.replaceChildren(top, line.node, bar2, body, foot, panel.node);
+  const deck = tapeDeck(view, line.wire, (c) => ({ outline: desk.outlines[c], name: names[c], heard: desk.get(`ch${c}.mute`) < 0.5 && (desk.get(`ch${c}.solo`) > 0.5 || !Array.from({ length: CHANNELS }, (_, i) => desk.get(`ch${i}.solo`)).some((x) => x > 0.5)) }));
+  desk.onOutline = deck.renew;
+  // The tape shares the height with the desk: the faders and the big knobs give way so that everything still fits.
+  const tapeB = button('Tape', '', 'small'); tapeB.title = 'Show or hide the tape'; line.tools.append(tapeB);
+  let reels = innerHeight > 1040; try { const x = localStorage.getItem('danskdubber.tape'); if (x) reels = x === '1'; } catch { /* no memory here */ }
+  const arrange = () => {
+    const h = innerHeight, slim = reels && h < 1050, tall = reels ? slim ? 74 : 142 : 0, root = document.documentElement;
+    deck.node.hidden = !reels; tapeB.classList.toggle('on', reels); tapeB.setAttribute('aria-pressed', String(reels));
+    root.classList.toggle('slim', slim); root.classList.toggle('short', h - tall <= 1110); root.classList.toggle('tiny', h <= 860); root.style.setProperty('--deck', `${tall}px`);
+  };
+  tapeB.addEventListener('click', () => { reels = !reels; try { localStorage.setItem('danskdubber.tape', reels ? '1' : '0'); } catch { /* fine */ } arrange(); });
+  addEventListener('resize', arrange); arrange();
+  app.replaceChildren(top, line.node, deck.node, bar2, body, foot, panel.node);
 
   // Passes: what each recording changed, for undo and redo
   let done: Pass[] = [], undone: Pass[] = [];
@@ -602,7 +615,7 @@ async function build() {
     if (n !== view.length) { view.length = n; refit = true; if (n && view.section && view.section.to > n) setSection(null); }
     if (refit && n && !busy) { refit = false; line.fit(); }
   };
-  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); beads.tick(performance.now()); requestAnimationFrame(frame); };
+  const frame = () => { measure(); for (const m of meters) m.tick(); line.draw(); deck.draw(); panel.playhead(); midi.tick(); haze.draw(performance.now()); beads.tick(performance.now()); requestAnimationFrame(frame); };
   frame();
 
   // Pick up where the last visit left off, or start with the first riddim

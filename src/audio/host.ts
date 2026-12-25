@@ -2,7 +2,7 @@ import workletUrl from '../engine/worklet.ts?worker&url';
 import exportUrl from '../export/export.worker.ts?worker&url';
 import type { FromExport, Order } from '../export/export.worker.ts';
 import type { Lent, Report, ToEngine } from '../engine/worklet.ts';
-import { compact, type Stem } from './compact.ts';
+import { compact, outline, type Outline, type Stem } from './compact.ts';
 import type { Mode, Moves } from '../engine/automation.ts';
 import { CHANNELS, PARAMS, PARAM_INDEX } from '../engine/params.ts';
 
@@ -18,6 +18,9 @@ export class Desk {
   /** Called when the user changes any setting. */
   onEdit: () => void = () => {};
   private lengths: number[] = [];
+  /** What each stem looks like. */
+  readonly outlines: (Outline | null)[] = new Array(CHANNELS).fill(null);
+  onOutline: () => void = () => {};
   /** Song length in samples, known here even while the audio is still asleep. */
   get length(): number { return Math.max(0, ...this.lengths); }
   private recording = false;
@@ -88,7 +91,7 @@ export class Desk {
   seek(pos: number) { this.send({ t: 'seek', pos }); }
   panic() { this.send({ t: 'panic' }); }
   stem(ch: number, s: Stem | null) {
-    this.lengths[ch] = s?.L.length ?? 0;
+    this.lengths[ch] = s?.L.length ?? 0; this.outlines[ch] = s ? outline(s) : null; this.onOutline();
     const L = s?.L ?? null, R = s?.R ?? null;
     this.send({ t: 'stem', ch, L, R, scale: s?.scale ?? 1 }, [L, R].filter((x) => x !== null).map((x) => x.buffer as ArrayBuffer));
   }

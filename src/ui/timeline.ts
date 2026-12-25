@@ -28,7 +28,7 @@ export function timeline(view: View, seek: (s: number) => void, select: (s: Sect
   read.append(el('span', 'cap2', 'Bar and beat'), big, clock);
   const zoom = el('div', 'zoom'), inB = button('+', '', 'small'), outB = button('−', '', 'small'), allB = button('Whole song', '', 'small');
   inB.setAttribute('aria-label', 'Zoom in'); outB.setAttribute('aria-label', 'Zoom out');
-  const pm = el('div', 'pm'); pm.append(outB, inB); zoom.append(pm, allB);
+  const pm = el('div', 'pm'); pm.append(outB, inB); const tools = el('div', 'pm tools'); tools.append(allB); zoom.append(pm, tools);
   box.append(c); node.append(read, box, zoom);
   box.tabIndex = 0; box.setAttribute('role', 'slider'); box.setAttribute('aria-label', 'Position in the song');
 
@@ -44,28 +44,33 @@ export function timeline(view: View, seek: (s: number) => void, select: (s: Sect
   inB.addEventListener('click', () => zoomBy(0.5, middle())); outB.addEventListener('click', () => zoomBy(2, middle())); allB.addEventListener('click', () => show(0, view.length));
 
   const snap = (s: number, grid: number, f: (x: number) => number) => Math.min(view.length, Math.max(0, Math.round(view.barOne + f((s - view.barOne) / grid) * grid)));
-  const at = (e: MouseEvent, whole: boolean) => { const r = box.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); return whole ? f * view.length : view.start + f * (view.end - view.start); };
-  let down = -1, drag = false, x0 = 0, over = false;
-  box.addEventListener('pointerdown', (e) => {
-    if (e.button || !view.length) return;
-    box.setPointerCapture(e.pointerId); over = e.clientY > box.getBoundingClientRect().bottom - OVER; down = at(e, over); x0 = e.clientX; drag = false;
-    if (over) show(down - (view.end - view.start) / 2, view.end - view.start);
-  });
-  box.addEventListener('pointermove', (e) => {
-    if (down < 0 || !box.hasPointerCapture(e.pointerId)) return;
-    if (over) { down = at(e, true); show(down - (view.end - view.start) / 2, view.end - view.start); return; }
-    if (!drag && Math.abs(e.clientX - x0) < 6) return;
-    drag = true;
-    const s = at(e, false), grid = beatLength(view) * (e.shiftKey ? 1 : 4), from = snap(Math.min(down, s), grid, Math.floor), to = snap(Math.max(down, s), grid, Math.ceil);
-    if (to > from) select({ from, to });
-  });
-  box.addEventListener('lostpointercapture', () => { if (down >= 0 && !drag) seek(Math.min(view.length - 1, Math.floor(down))); down = -1; });
-  box.addEventListener('dblclick', () => select(null));
-  box.addEventListener('wheel', (e) => {
-    if (!view.length) return; e.preventDefault();
-    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) show(view.start + (e.deltaX || e.deltaY) / box.clientWidth * (view.end - view.start), view.end - view.start);
-    else zoomBy(Math.pow(1.0018, e.deltaY), at(e, false));
-  }, { passive: false });
+  let held = false;
+  /** Click to jump, drag to select, wheel to zoom. whole: has the whole song along its bottom edge. */
+  const wire = (box: HTMLElement, whole = false) => {
+    const at = (e: MouseEvent, song: boolean) => { const r = box.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); return song ? f * view.length : view.start + f * (view.end - view.start); };
+    let down = -1, drag = false, x0 = 0, over = false; const free = () => { down = -1; held = false; };
+    box.addEventListener('pointerdown', (e) => {
+      if (e.button || !view.length) return;
+      box.setPointerCapture(e.pointerId); over = whole && e.clientY > box.getBoundingClientRect().bottom - OVER; held = true; down = at(e, over); x0 = e.clientX; drag = false;
+      if (over) show(down - (view.end - view.start) / 2, view.end - view.start);
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (down < 0 || !box.hasPointerCapture(e.pointerId)) return;
+      if (over) { down = at(e, true); show(down - (view.end - view.start) / 2, view.end - view.start); return; }
+      if (!drag && Math.abs(e.clientX - x0) < 6) return;
+      drag = true;
+      const s = at(e, false), grid = beatLength(view) * (e.shiftKey ? 1 : 4), from = snap(Math.min(down, s), grid, Math.floor), to = snap(Math.max(down, s), grid, Math.ceil);
+      if (to > from) select({ from, to });
+    });
+    box.addEventListener('lostpointercapture', () => { if (down >= 0 && !drag) seek(Math.min(view.length - 1, Math.floor(down))); free(); });
+    box.addEventListener('dblclick', () => select(null));
+    box.addEventListener('wheel', (e) => {
+      if (!view.length) return; e.preventDefault();
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) show(view.start + (e.deltaX || e.deltaY) / box.clientWidth * (view.end - view.start), view.end - view.start);
+      else zoomBy(Math.pow(1.0018, e.deltaY), at(e, false));
+    }, { passive: false });
+  };
+  wire(box, true);
   box.addEventListener('keydown', (e) => {
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return;
     e.preventDefault(); const b = beatLength(view) * (e.shiftKey ? 1 : 4);
@@ -80,7 +85,7 @@ export function timeline(view: View, seek: (s: number) => void, select: (s: Sect
     if (!view.length) return;
     // Turn the page when the playhead leaves the screen, or jumps
     const span = view.end - view.start;
-    if (down < 0 && view.pos !== lastPos && (view.pos < view.start || view.pos > view.end) && span < view.length) show(view.pos - span * 0.04, span);
+    if (!held && view.pos !== lastPos && (view.pos < view.start || view.pos > view.end) && span < view.length) show(view.pos - span * 0.04, span);
     lastPos = view.pos;
     const h = H - OVER, X = (s: number) => (s - view.start) / (view.end - view.start) * w, beat = beatLength(view), px = beat / (view.end - view.start) * w;
     const [bar, bt] = barBeat(view, view.pos);
@@ -119,5 +124,5 @@ export function timeline(view: View, seek: (s: number) => void, select: (s: Sect
     clock.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     box.setAttribute('aria-valuenow', s.toFixed(1)); box.setAttribute('aria-valuemin', '0'); box.setAttribute('aria-valuemax', (view.length / view.rate).toFixed(1));
   };
-  return { node, draw, fit };
+  return { node, draw, fit, wire, tools };
 }
