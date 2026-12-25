@@ -60,7 +60,7 @@ test('a runaway echo is faded out at the limit', () => {
 test('MP3 and WAV files are valid and the right length', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dd-')), { L, R } = all(job({ tail: 0 })), enc = await createMp3Encoder();
   enc.configure({ sampleRate: 48000, channels: 2, bitrate: 320 }); const a = enc.encode([L, R]).slice(), b = enc.finalize().slice();
-  writeFileSync(join(dir, 'a.mp3'), Buffer.concat([id3('Tårnby Dub', 'Krautwald'), a, b])); writeFileSync(join(dir, 'a.wav'), Buffer.concat([wavHeader(L.length, FS), pcm24(L, R)]));
+  writeFileSync(join(dir, 'a.mp3'), Buffer.concat([id3({ title: 'Tårnby Dub', artist: 'Krautwald' }), a, b])); writeFileSync(join(dir, 'a.wav'), Buffer.concat([wavHeader(L.length, FS), pcm24(L, R)]));
   let has = true; try { execFileSync('ffprobe', ['-version']); } catch { has = false; }
   if (!has) return;
   const probe = (f: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', join(dir, f)]).toString());

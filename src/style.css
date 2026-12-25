@@ -180,3 +180,8 @@ dialog { border: 0; padding: 0; margin: auto; color: var(--legend); background: 
 .reel::after { content: ''; position: absolute; width: 126px; aspect-ratio: 1; border-radius: 50%; pointer-events: none; background: conic-gradient(from -42deg, #ffffff5c, #0000 9%, #0003 25%, #0000 41%, #ffffff40 50%, #0000 59%, #0004 75%, #0000 91%, #ffffff5c); } .slim .reel::after { width: 90px; }
 .tools .btn { font-size: 13px; padding: 7px 5px; flex: 1 1 auto; }
 .roomy .deck { height: 194px; }
+
+/* ---- Export: details and cover ---- */
+.dlg.wide01 { width: 690px; } .exportform { display: grid; grid-template-columns: 1fr 200px; gap: 22px; } .exportform .fields { align-content: start; } .two { display: grid; grid-template-columns: 1fr 132px; gap: 14px; } .two .field + .field { grid-template-columns: 44px 1fr; } .exportform [inert] { opacity: .4; } .field input::placeholder { color: #e8e4d680; }
+.coverside { display: grid; gap: 8px; align-content: start; justify-items: start; } .sleeve { width: 200px; height: 200px; padding: 0; display: grid; place-items: center; overflow: hidden; cursor: pointer; font: 700 16px/1.2 'Barlow Condensed', sans-serif; color: var(--legend); background: radial-gradient(circle, #1a1c1c 0 5%, #a3231b 5.5% 19%, #0000 19.5%), repeating-radial-gradient(circle, #161818 0 2px, #1f2222 3px 4px); border: 1px solid #000; border-radius: 2px; box-shadow: 0 1px #ffffff24, 0 3px 7px #0009; }
+.sleeve span { align-self: end; margin-bottom: 14px; padding: 5px 10px; background: #0c1110d9; border-radius: 2px; } .sleeve span[hidden], .sleeve img[hidden] { display: none; } .sleeve img { width: 100%; height: 100%; object-fit: contain; background: #0c1110; } .sleeve:hover, .sleeve.over { outline: 2px solid #f0a93a; }

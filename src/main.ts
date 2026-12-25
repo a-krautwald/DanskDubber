@@ -7,7 +7,8 @@ import './style.css';
 import { Desk } from './audio/host.ts';
 import { clearRange, NO_MOVES, type Mode, type Moves, type Pass } from './engine/automation.ts';
 import { compact, type Stem } from './audio/compact.ts';
-import { stemWav } from './export/files.ts';
+import type { Cover } from './export/cover.ts';
+import { noTags, stemWav, type Tags } from './export/files.ts';
 import { RIDDIMS, riddim, type Riddim } from './audio/riddims.ts';
 import { SWEEPS, WAVES } from './engine/siren.ts';
 import { CHANNELS, KNOB_STEPS, PARAMS, PARAM_INDEX } from './engine/params.ts';
@@ -311,6 +312,7 @@ async function build() {
   type Source = { blob: Blob; original: string; key?: string };
   const sources: (Source | null)[] = new Array(CHANNELS).fill(null);
   let title = 'Untitled', handle: FileSystemFileHandle | null = null, dirty = false, quiet = true, timer: ReturnType<typeof setTimeout> | undefined;
+  let tags = noTags(), cover: { blob: Blob; type: Cover['type']; key?: string } | null = null; // for the exported MP3
   const store = await Store.open();
   /** Is there anything here the user would miss? Turning knobs on a ready-made riddim does not count. */
   const worth = () => view.marks.length > 0 || sources.some((x) => x !== null);
@@ -322,22 +324,24 @@ async function build() {
     if (store) { clearTimeout(timer); timer = setTimeout(() => void autosave(), 1200); }
   }
   desk.onEdit = touch;
-  const snapshot = (file: (c: number, s: Source) => string): Project => ({
+  const coverFile = () => cover ? `cover.${cover.type === 'image/png' ? 'png' : 'jpg'}` : '';
+  const snapshot = (file: (c: number, s: Source) => string, pic = coverFile()): Project => ({
     app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: title, rate: view.rate, bpm, barOne: view.barOne, section: view.section, loop: looping, preset, names: [...names],
     stems: sources.flatMap((s, c) => s ? [{ channel: c, file: file(c, s), original: s.original }] : []),
     controls: Object.fromEntries(PARAMS.filter((d) => d.kind !== 'trigger' && d.kind !== 'hold').map((d) => [d.id, desk.base[PARAM_INDEX.get(d.id)!]])),
-    moves: packMoves(desk.lanes),
+    moves: packMoves(desk.lanes), tags, cover: cover && pic ? { file: pic, type: cover.type } : null,
   });
   async function autosave() {
     if (!store || quiet) return;
-    try { await store.save(JSON.stringify({ ...snapshot((_, s) => s.key ?? ''), dirty }), new Set(sources.flatMap((s) => s?.key ?? []))); }
+    try { await store.save(JSON.stringify({ ...snapshot((_, s) => s.key ?? '', cover?.key), dirty }), new Set([...sources, cover].flatMap((s) => s?.key ?? []))); }
     catch { status.textContent = 'Autosave ran out of space in the browser. Save the project to a file to keep it safe.'; }
   }
   const halt = async () => { if (desk.playing) { await desk.play(false); showPlay(); } if (recording) setRec(false); };
+  const readable = async (b: Blob) => { try { await b.slice(0, 1).arrayBuffer(); return true; } catch { return false; } };
   /** A stem whose file has gone is still on the desk, so write it out again from there. */
   async function rescue(): Promise<string[]> {
     const lost: number[] = [];
-    for (const [c, s] of sources.entries()) if (s) try { await s.blob.slice(0, 1).arrayBuffer(); } catch { lost.push(c); }
+    for (const [c, s] of sources.entries()) if (s && !await readable(s.blob)) lost.push(c);
     if (!lost.length) return [];
     const audio = await desk.lend(), out: string[] = [];
     for (const c of lost) {
@@ -359,7 +363,7 @@ async function build() {
       const saved = await rescue(); if (saved.length) note = ` The working copy of ${saved.join(' and ')} had gone missing, so it was saved from the desk’s memory instead.`;
       if (to) title = to.name.replace(/\.dub$/i, '');
       const path = (c: number, s: Source) => `stems/${c + 1} ${s.original.replace(/[\\/]/g, '-')}`;
-      const zip = await writeZip([{ name: 'project.json', blob: new Blob([JSON.stringify(snapshot(path))]) }, ...sources.flatMap((s, c) => s ? [{ name: path(c, s), blob: s.blob }] : [])]);
+      const zip = await writeZip([{ name: 'project.json', blob: new Blob([JSON.stringify(snapshot(path))]) }, ...sources.flatMap((s, c) => s ? [{ name: path(c, s), blob: s.blob }] : []), ...(cover ? [{ name: coverFile(), blob: cover.blob }] : [])]);
       if (to) try {
         const w = await to.createWritable(); await w.write(zip); await w.close(); handle = to;
         // Without autosave the stems may live inside the file just replaced, so read them from the new one.
@@ -404,6 +408,7 @@ async function build() {
       await halt(); quiet = true;
       desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); desk.lanes.clear(); done = []; undone = []; desk.panic(); desk.seek(0);
       for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); sources[c] = null; seconds[c] = 0; }
+      tags = { ...p.tags }; const pic = p.cover ? await find(p.cover.file) : null; cover = pic ? await holdCover(new Blob([await pic.arrayBuffer()], { type: p.cover!.type }), p.cover!.type, stored ? p.cover!.file : undefined) : null;
       preset = p.preset; bpm = view.bpm = p.bpm; tempo.value = String(+bpm.toFixed(1)); view.barOne = p.barOne;
       p.names.forEach((n, c) => { names[c] = n; }); showNames();
       for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, p.controls[d.id] ?? d.def);
@@ -422,6 +427,8 @@ async function build() {
     } finally { busy = false; quiet = false; }
     return missing.length ? ` Your settings are here, but the audio for ${missing.join(', ')} is missing. Load it again on its own strip.` : '';
   }
+  /** The picture itself stays in memory, being small. The stored copy is only for the next visit. */
+  async function holdCover(blob: Blob, type: Cover['type'], key?: string) { return { blob, type, key: key ?? (await keep(blob)).key }; }
   async function keep(b: Blob): Promise<{ blob: Blob; key?: string }> { try { if (store) return await store.keep(b); } catch { /* storage full: use the file itself */ } return { blob: b }; }
   async function openProject(f: File, h: FileSystemFileHandle | null) {
     if (busy) return;
@@ -446,7 +453,7 @@ async function build() {
   };
   /** A clean desk: a ready-made riddim with its own settings, or nothing at all. */
   const fresh = (r: Riddim | null): Project => ({ app: 'DanskDubber', format: FORMAT, version: __VERSION__, name: r?.name ?? 'Untitled', rate: view.rate, bpm: r?.bpm ?? 72, barOne: 0, section: null, loop: !!r, preset: r?.id ?? null,
-    names: r ? [...r.stems] : new Array<string>(CHANNELS).fill('Empty'), stems: [], controls: r ? { ...r.mix, 'echo.time': 60000 / r.bpm * r.echo } : {}, moves: {} });
+    names: r ? [...r.stems] : new Array<string>(CHANNELS).fill('Empty'), stems: [], tags: noTags(), cover: null, controls: r ? { ...r.mix, 'echo.time': 60000 / r.bpm * r.echo } : {}, moves: {} });
   async function playRiddim(r: Riddim) {
     if (busy || !await mayLeave()) return;
     const going = desk.playing;
@@ -465,9 +472,14 @@ async function build() {
   saveB.addEventListener('click', (e) => void save(e.shiftKey));
   expB.addEventListener('click', async () => {
     if (busy) return; await halt();
-    exportDialog(preset || title === 'Untitled' ? `${title} Dub` : title, async (o, progress, cancelled) => {
+const start = { ...tags, title: tags.title || (preset || title === 'Untitled' ? `${title} Dub` : title) };
+    const details = async (t: Tags, c: Pick<Cover, 'blob' | 'type'> | null) => { // saved with the project, so they need typing only once
+      const same = c?.blob === cover?.blob; if (same && JSON.stringify(t) === JSON.stringify(tags)) return;
+      tags = t; if (!same) cover = c ? await holdCover(c.blob, c.type) : null; touch();
+    };
+    exportDialog(start, cover, bpm, details, async (o, progress, cancelled) => {
       const { blob, seconds: s } = await desk.export(o, progress, cancelled);
-      const name = `${[o.artist, o.title].filter(Boolean).join(' - ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Dub'}.${o.format}`;
+      const name = `${[o.tags.artist, o.tags.title].filter(Boolean).join(' - ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Dub'}.${o.format}`;
       download(blob, name);
       return `${name} is ready: ${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}, ${(blob.size / 1e6).toFixed(1)} MB. It is in your downloads.`;
     });
@@ -531,7 +543,7 @@ async function build() {
       if (fresh) { // only clear the desk once something has actually loaded
         if (desk.playing) { await desk.play(false); showPlay(); }
         for (let c = 0; c < CHANNELS; c++) { desk.stem(c, null); names[c] = 'Empty'; seconds[c] = 0; sources[c] = null; }
-        handle = null; const was = preset; preset = null;
+        handle = null; tags = noTags(); cover = null; const was = preset; preset = null;
         desk.putLanes([...desk.lanes.keys()].map((i) => [i, NO_MOVES])); done = []; undone = []; view.barOne = 0; setSection(null);
         if (was) { // a riddim's own balance would make no sense on other stems
           for (const d of PARAMS) if (d.kind !== 'trigger') desk.set(d.id, d.def);

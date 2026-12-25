@@ -11,16 +11,24 @@ export function pcm24(L: Float32Array, R: Float32Array): Uint8Array<ArrayBuffer>
   for (let i = 0, p = 0; i < L.length; i++) for (const x of [L[i], R[i]]) { const v = Math.round(Math.max(-1, Math.min(1, x)) * 8388607); o[p++] = v; o[p++] = v >> 8; o[p++] = v >> 16; }
   return o;
 }
-/** ID3v2.3 tag with title and artist. */
-export function id3(title: string, artist: string): Uint8Array<ArrayBuffer> {
-  const frame = (id: string, text: string) => {
-    const b = new Uint8Array(10 + 3 + text.length * 2), v = new DataView(b.buffer);
-    for (let i = 0; i < 4; i++) b[i] = id.charCodeAt(i);
-    v.setUint32(4, b.length - 10); b[10] = 1; b[11] = 0xff; b[12] = 0xfe;
-    for (let i = 0; i < text.length; i++) v.setUint16(13 + i * 2, text.charCodeAt(i), true);
-    return b;
+export const TAGS = ['title', 'artist', 'album', 'year', 'genre', 'track', 'comment'] as const;
+export type Tags = Record<(typeof TAGS)[number], string>;
+export const noTags = (): Tags => ({ title: '', artist: '', album: '', year: '', genre: '', track: '', comment: '' });
+/** ID3v2.3 tag: the version that every player understands. */
+export function id3(tags: Partial<Tags>, bpm = 0, cover?: { type: string; data: Uint8Array }): Uint8Array<ArrayBuffer> {
+  const utf16 = (t: string) => { const b = new Uint8Array(2 + t.length * 2), v = new DataView(b.buffer); b[0] = 0xff; b[1] = 0xfe; for (let i = 0; i < t.length; i++) v.setUint16(2 + i * 2, t.charCodeAt(i), true); return b; };
+  const ascii = (t: string) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+  const frame = (id: string, ...body: Uint8Array[]) => {
+    const n = body.reduce((s, x) => s + x.length, 0), b = new Uint8Array(10 + n); b.set(ascii(id)); new DataView(b.buffer).setUint32(4, n);
+    let at = 10; for (const x of body) { b.set(x, at); at += x.length; } return b;
   };
-  const f = [title && frame('TIT2', title), artist && frame('TPE1', artist), frame('TSSE', 'DanskDubber, LAME')].filter((x) => x !== '');
+  const text = (id: string, t?: string) => t ? [frame(id, Uint8Array.of(1), utf16(t))] : [];
+  const f = [
+    ...text('TIT2', tags.title), ...text('TPE1', tags.artist), ...text('TALB', tags.album), ...text('TYER', tags.year), ...text('TCON', tags.genre), ...text('TRCK', tags.track),
+    ...text('TBPM', bpm ? String(Math.round(bpm)) : ''), ...text('TSSE', 'DanskDubber, LAME'),
+    ...(tags.comment ? [frame('COMM', Uint8Array.of(1), ascii('eng'), utf16(''), Uint8Array.of(0, 0), utf16(tags.comment))] : []),
+    ...(cover ? [frame('APIC', Uint8Array.of(0), ascii(cover.type), Uint8Array.of(0, 3, 0), cover.data)] : []), // 3: front cover
+  ];
   const size = f.reduce((s, x) => s + x.length, 0), out = new Uint8Array(10 + size);
   out.set([0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 127, (size >> 14) & 127, (size >> 7) & 127, size & 127]);
   let at = 10; for (const x of f) { out.set(x, at); at += x.length; }

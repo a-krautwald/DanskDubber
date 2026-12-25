@@ -1,3 +1,5 @@
+import type { Cover } from '../export/cover.ts';
+import { noTags, TAGS, type Tags } from '../export/files.ts';
 import type { Moves } from '../engine/automation.ts';
 import { riddim } from '../audio/riddims.ts';
 import { CHANNELS, PARAMS, PARAM_INDEX } from '../engine/params.ts';
@@ -14,6 +16,8 @@ export interface Project {
   /** Which ready-made riddim is on the desk, or null for the user's own stems. */
   preset: string | null;
   names: string[]; stems: StemRef[];
+  /** What goes into an exported MP3. */
+  tags: Tags; cover: { file: string; type: Cover['type'] } | null;
   controls: Record<string, number>;
   moves: Record<string, { t: number[]; v: number[] }>;
 }
@@ -38,13 +42,15 @@ export function parseProject(text: string, rate: number): Project {
     const pairs = m.t.map((t, i) => [time(t), num(step(id, m.v[i]), d.min, d.max, d.def)] as const).sort((a, b) => a[0] - b[0]);
     moves[id] = { t: pairs.map((x) => x[0]), v: pairs.map((x) => x[1]) };
   }
+  const tags = noTags(); for (const k of TAGS) { const x = (p.tags as Partial<Tags> | undefined)?.[k]; if (typeof x === 'string') tags[k] = x.slice(0, 1000); }
+  const pic = p.cover, cover = pic && typeof pic.file === 'string' ? { file: pic.file, type: pic.type === 'image/png' ? 'image/png' as const : 'image/jpeg' as const } : null;
   const s = p.section, from = time(s?.from), to = time(s?.to);
   return {
     app: 'DanskDubber', format: FORMAT, version: String(p.version ?? ''), name: String(p.name ?? 'Untitled').slice(0, 200), rate,
     bpm: num(p.bpm, 40, 200, 72), barOne: time(p.barOne), section: s && to > from ? { from, to } : null, loop: p.loop !== false, preset,
     names: Array.from({ length: CHANNELS }, (_, c) => String(p.names?.[c] ?? 'Empty').slice(0, 200)),
     stems: (Array.isArray(p.stems) ? p.stems : []).filter((x) => Number.isInteger(x?.channel) && x.channel >= 0 && x.channel < CHANNELS && typeof x.file === 'string').map((x) => ({ channel: x.channel, file: x.file, original: String(x.original ?? x.file) })),
-    controls, moves,
+    tags, cover, controls, moves,
   };
 }
 export function packMoves(lanes: Map<number, Moves>): Project['moves'] {

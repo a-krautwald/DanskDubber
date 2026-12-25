@@ -2,7 +2,7 @@
 
 A dub mixing desk in the browser. Load stems into channel strips, throw them into tape echo and spring reverb, sweep the mix with a big stepped high-pass filter, and add phaser and siren.
 
-**Version 1.8.1.** Mix live, overdub your moves, save projects and export MP3 or WAV.
+**Version 1.9.0.** Mix live, overdub your moves, save projects and export MP3 or WAV.
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
@@ -61,6 +61,8 @@ The list at the top right holds ready-made riddims to dub, each with its own set
 A `.dub` file is an ordinary zip holding `project.json` and your original stem files, untouched. The current session is also autosaved in the browser and comes back on the next visit.
 
 Export performs the whole song in the background with the same audio engine and gives you an MP3 (up to 320 kbps) or a 24-bit WAV.
+
+An MP3 can carry a title, artist, album, year, track number, genre, comment and cover picture, and the BPM is added by itself. These details are saved with the project. Pictures larger than 1400 pixels are made smaller, and are never cropped.
 
 MP3 encoding uses [LAME](https://lame.sourceforge.io) (LGPL) through [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) (MIT).
 
