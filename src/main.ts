@@ -228,16 +228,23 @@ async function build() {
   const body = el('div', 'console'); body.append(main, el('div', 'armrest'));
   const deck = tapeDeck(view, line.wire, (c) => ({ outline: desk.outlines[c], name: names[c], heard: desk.get(`ch${c}.mute`) < 0.5 && (desk.get(`ch${c}.solo`) > 0.5 || !Array.from({ length: CHANNELS }, (_, i) => desk.get(`ch${i}.solo`)).some((x) => x > 0.5)) }));
   desk.onOutline = deck.renew;
-  // The tape shares the height with the desk: the faders and the big knobs give way so that everything still fits.
+  // On wide displays the page may scroll, so the desk keeps its full size and the tape is tall. On narrower ones the faders and big knobs give way.
+  const roomy = () => innerWidth >= 1500;
   const tapeB = button('Tape', '', 'small'); tapeB.title = 'Show or hide the tape'; line.tools.append(tapeB);
-  let reels = innerHeight > 1040; try { const x = localStorage.getItem('danskdubber.tape'); if (x) reels = x === '1'; } catch { /* no memory here */ }
+  let reels = roomy() || innerHeight > 1040; try { const x = localStorage.getItem('danskdubber.tape'); if (x) reels = x === '1'; } catch { /* no memory here */ }
   const arrange = () => {
-    const h = innerHeight, slim = reels && h < 1050, tall = reels ? slim ? 74 : 142 : 0, root = document.documentElement;
+    const h = innerHeight, wide = roomy(), slim = reels && !wide && h < 1050, tall = reels && !wide ? slim ? 74 : 142 : 0, root = document.documentElement;
     deck.node.hidden = !reels; tapeB.classList.toggle('on', reels); tapeB.setAttribute('aria-pressed', String(reels));
-    root.classList.toggle('slim', slim); root.classList.toggle('short', h - tall <= 1110); root.classList.toggle('tiny', h <= 860); root.style.setProperty('--deck', `${tall}px`);
+    root.classList.toggle('slim', slim); root.classList.toggle('roomy', wide); root.classList.toggle('short', h - tall <= 1110); root.classList.toggle('tiny', h <= 860); root.style.setProperty('--deck', `${tall}px`);
   };
   tapeB.addEventListener('click', () => { reels = !reels; try { localStorage.setItem('danskdubber.tape', reels ? '1' : '0'); } catch { /* fine */ } arrange(); });
   addEventListener('resize', arrange); arrange();
+  // The wheel turns whatever it starts on. If it starts on the bare desk it scrolls the page, and a knob that happens to pass under the pointer is left alone.
+  let spun = -1e9, scrolling = false;
+  addEventListener('wheel', (e) => {
+    if (e.timeStamp - spun > 350) scrolling = !(e.target as Element).closest?.('[data-id], .time, .oxide');
+    spun = e.timeStamp; if (scrolling) e.stopPropagation();
+  }, { capture: true, passive: true });
   app.replaceChildren(top, line.node, deck.node, bar2, body, foot, panel.node);
 
   // Passes: what each recording changed, for undo and redo

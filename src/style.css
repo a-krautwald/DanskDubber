@@ -179,3 +179,4 @@ dialog { border: 0; padding: 0; margin: auto; color: var(--legend); background: 
 .reel { position: relative; width: 128px; display: grid; place-items: center; } .reel svg { display: block; width: 128px; will-change: transform; border-radius: 50%; box-shadow: 0 0 0 1px #000, 0 0 9px #000a; } .slim .reel svg { width: 92px; }
 .reel::after { content: ''; position: absolute; width: 126px; aspect-ratio: 1; border-radius: 50%; pointer-events: none; background: conic-gradient(from -42deg, #ffffff5c, #0000 9%, #0003 25%, #0000 41%, #ffffff40 50%, #0000 59%, #0004 75%, #0000 91%, #ffffff5c); } .slim .reel::after { width: 90px; }
 .tools .btn { font-size: 13px; padding: 7px 5px; flex: 1 1 auto; }
+.roomy .deck { height: 194px; }
