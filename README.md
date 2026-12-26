@@ -6,6 +6,20 @@ A dub mixing desk in the browser. Load stems into channel strips, throw them int
 
 Built for desktop Chrome with mouse and keyboard. Everything runs in the browser: audio files are never uploaded.
 
+**[Open DanskDubber](https://a-krautwald.github.io/DanskDubber/)**
+
+![The whole desk playing a riddim: eight channel strips, effect returns, the filter, phaser, echo, spring and master sections, with the tape and timeline above](docs/screenshots/desk.webp)
+
+## A closer look
+
+Every stem on its own track of tape, in line with the timeline. Muted tracks fade back.
+
+![The timeline and an eight-track tape showing the waveform of each stem, with a reel on either side](docs/screenshots/tape.webp)
+
+| Ready-made riddims to play with | MP3 export with details and a cover |
+|---|---|
+| ![The list of eleven riddims, from roots to steppers, with room for saved projects](docs/screenshots/riddims.webp) | ![The export box with title, artist, album, year, track, genre, format and a cover picture](docs/screenshots/export.webp) |
+
 ## Keys
 
 | Key | Does |
